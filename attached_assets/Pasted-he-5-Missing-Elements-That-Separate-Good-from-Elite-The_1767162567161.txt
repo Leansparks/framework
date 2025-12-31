@@ -1,0 +1,172 @@
+he 5 Missing Elements That Separate “Good” from “Elite”
+
+These are not new modules.
+They are lightweight refinements that dramatically improve credibility, defensibility, and executive trust.
+
+GAP 1 — Explicit “Decision Gates” (VERY IMPORTANT)
+What’s missing
+
+You track decisions, but you don’t yet enforce decision moments.
+
+Top firms always create formal gates, not just logs.
+
+Add this (very small change)
+
+Add a decision_gate concept to initiatives and evaluations.
+
+Decision Gate Fields
+
+gate_name (e.g. “Proceed to Pilot”)
+
+required_inputs (list)
+
+recommendation (auto-filled)
+
+decision_status (Pending / Approved / Rejected / Deferred)
+
+decision_date
+
+decided_by
+
+Why this matters
+
+This lets you say:
+
+“No initiative proceeds without passing a defined decision gate.”
+
+That’s governance maturity.
+
+GAP 2 — Assumptions Log (Often Overlooked, Very Powerful)
+What’s missing
+
+You capture risks, but not assumptions.
+
+Assumptions are what auditors and executives really ask about later.
+
+Add this
+
+A lightweight Assumptions Register tied to:
+
+Portfolio
+
+Initiative
+
+Evaluation
+
+Fields
+
+assumption
+
+confidence (High / Medium / Low)
+
+validation plan
+
+owner
+
+status (Unvalidated / Validated / Invalidated)
+
+Why this matters
+
+When something fails later, leadership asks:
+
+“What assumptions were we making?”
+
+You’ll have the answer.
+
+GAP 3 — Change Log / Rationale Tracking
+What’s missing
+
+You store snapshots, but you don’t explicitly track why priorities changed.
+
+Add this
+
+A simple Change Log table:
+
+Fields
+
+entity_type (initiative / evaluation / portfolio)
+
+entity_id
+
+change_type (priority change, RAG change, scope change)
+
+previous_value
+
+new_value
+
+reason_for_change
+
+approved_by
+
+date
+
+Why this matters
+
+This protects you politically.
+
+You can say:
+
+“Here is the documented rationale for every material change.”
+
+That’s consulting armor.
+
+GAP 4 — Executive “So What” Summary (Narrative Layer)
+What’s missing
+
+Your system is strong on data, but elite consulting always adds a narrative layer.
+
+Add this
+
+For:
+
+Weekly Snapshots
+
+Evaluations
+
+Final Phase 0 Report
+
+Add a required field:
+
+Executive Interpretation
+
+“What this means”
+
+“What changed”
+
+“What decision is needed”
+
+Why this matters
+
+Executives don’t want dashboards.
+They want judgment.
+
+This is where you add value.
+
+GAP 5 — Role Clarity (RACI-lite)
+What’s missing
+
+You track owners, but not decision accountability clarity.
+
+Add this
+
+For initiatives and pilots:
+
+Accountable
+
+Responsible
+
+Consulted
+
+Informed
+
+Even if simplified.
+
+Why this matters
+
+It prevents:
+
+“I thought IT owned this”
+
+“We assumed operations was responsible”
+
+This is a classic failure point in healthcare programs.

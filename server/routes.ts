@@ -1,16 +1,858 @@
-import type { Express } from "express";
+import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { pushSchema } from "./pushSchema";
+import session from "express-session";
+import { 
+  insertProfileSchema, insertPortfolioSchema, insertInitiativeSchema,
+  insertRiskSchema, insertDecisionSchema, insertMilestoneSchema,
+  insertEvaluationSchema, insertEvaluationCandidateSchema, 
+  insertCriteriaTemplateSchema, insertCriteriaSchema,
+  insertReviewerSchema, insertScoreSchema, insertWeeklySnapshotSchema,
+  insertDecisionGateSchema, insertAssumptionSchema, insertChangeLogSchema,
+  insertStakeholderSchema, insertUserPreferencesSchema, loginSchema,
+  type Profile
+} from "@shared/schema";
+import { z } from "zod";
+import { createHash } from "crypto";
+
+// Session augmentation
+declare module "express-session" {
+  interface SessionData {
+    userId: string;
+    userRole: string;
+  }
+}
+
+// Auth middleware
+function requireAuth(req: Request, res: Response, next: NextFunction) {
+  if (!req.session.userId) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  next();
+}
+
+function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  if (!req.session.userId) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  if (req.session.userRole !== "SUPER_ADMIN" && req.session.userRole !== "ADMIN") {
+    return res.status(403).json({ error: "Forbidden" });
+  }
+  next();
+}
+
+function requireSuperAdmin(req: Request, res: Response, next: NextFunction) {
+  if (!req.session.userId) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  if (req.session.userRole !== "SUPER_ADMIN") {
+    return res.status(403).json({ error: "Forbidden" });
+  }
+  next();
+}
+
+function hashPassword(password: string): string {
+  return createHash("sha256").update(password).digest("hex");
+}
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
-  // put application routes here
-  // prefix all routes with /api
+  // Push database schema on startup
+  try {
+    await pushSchema();
+    console.log("Database schema initialized");
+  } catch (error) {
+    console.error("Failed to initialize database schema:", error);
+  }
 
-  // use storage to perform CRUD operations on the storage interface
-  // e.g. storage.insertUser(user) or storage.getUserByUsername(username)
+  // Session middleware
+  app.use(
+    session({
+      secret: process.env.SESSION_SECRET || "uae-portfolio-os-secret-key",
+      resave: false,
+      saveUninitialized: false,
+      cookie: {
+        secure: process.env.NODE_ENV === "production",
+        httpOnly: true,
+        maxAge: 24 * 60 * 60 * 1000, // 24 hours
+      },
+    })
+  );
+
+  // Auth routes
+  app.post("/api/auth/login", async (req, res) => {
+    try {
+      const { email, password } = loginSchema.parse(req.body);
+      const profile = await storage.getProfileByEmail(email);
+      
+      if (!profile || profile.password !== hashPassword(password)) {
+        return res.status(401).json({ error: "Invalid email or password" });
+      }
+      
+      if (!profile.isActive) {
+        return res.status(403).json({ error: "Account is deactivated" });
+      }
+      
+      req.session.userId = profile.id;
+      req.session.userRole = profile.role;
+      
+      const { password: _, ...safeProfile } = profile;
+      res.json({ user: safeProfile });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Login failed" });
+    }
+  });
+
+  app.post("/api/auth/logout", (req, res) => {
+    req.session.destroy((err) => {
+      if (err) {
+        return res.status(500).json({ error: "Logout failed" });
+      }
+      res.json({ success: true });
+    });
+  });
+
+  app.get("/api/auth/me", async (req, res) => {
+    if (!req.session.userId) {
+      return res.status(401).json({ error: "Not authenticated" });
+    }
+    
+    const profile = await storage.getProfile(req.session.userId);
+    if (!profile) {
+      return res.status(401).json({ error: "User not found" });
+    }
+    
+    const { password: _, ...safeProfile } = profile;
+    const preferences = await storage.getUserPreferences(profile.id);
+    res.json({ user: safeProfile, preferences });
+  });
+
+  // Profile routes
+  app.get("/api/profiles", requireAdmin, async (req, res) => {
+    const profiles = await storage.getAllProfiles();
+    const safeProfiles = profiles.map(({ password, ...p }) => p);
+    res.json(safeProfiles);
+  });
+
+  app.post("/api/profiles", requireAdmin, async (req, res) => {
+    try {
+      const data = insertProfileSchema.parse(req.body);
+      
+      // Prevent non-super-admins from creating super admins
+      if (data.role === "SUPER_ADMIN" && req.session.userRole !== "SUPER_ADMIN") {
+        return res.status(403).json({ error: "Cannot create SUPER_ADMIN" });
+      }
+      
+      const profile = await storage.createProfile({
+        ...data,
+        password: hashPassword(data.password),
+      });
+      
+      // Create default preferences
+      await storage.createUserPreferences({ userId: profile.id });
+      
+      const { password: _, ...safeProfile } = profile;
+      res.status(201).json(safeProfile);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create profile" });
+    }
+  });
+
+  app.patch("/api/profiles/:id", requireAdmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const existing = await storage.getProfile(id);
+      
+      if (!existing) {
+        return res.status(404).json({ error: "Profile not found" });
+      }
+      
+      // Prevent non-super-admins from modifying super admins
+      if (existing.role === "SUPER_ADMIN" && req.session.userRole !== "SUPER_ADMIN") {
+        return res.status(403).json({ error: "Cannot modify SUPER_ADMIN" });
+      }
+      
+      const data = req.body;
+      if (data.password) {
+        data.password = hashPassword(data.password);
+      }
+      
+      // Prevent changing role to/from SUPER_ADMIN unless you're a super admin
+      if (data.role === "SUPER_ADMIN" && req.session.userRole !== "SUPER_ADMIN") {
+        return res.status(403).json({ error: "Cannot assign SUPER_ADMIN role" });
+      }
+      
+      const updated = await storage.updateProfile(id, data);
+      if (updated) {
+        const { password: _, ...safeProfile } = updated;
+        res.json(safeProfile);
+      } else {
+        res.status(404).json({ error: "Profile not found" });
+      }
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update profile" });
+    }
+  });
+
+  // User Preferences routes
+  app.get("/api/preferences", requireAuth, async (req, res) => {
+    const prefs = await storage.getUserPreferences(req.session.userId!);
+    res.json(prefs);
+  });
+
+  app.patch("/api/preferences", requireAuth, async (req, res) => {
+    try {
+      let prefs = await storage.getUserPreferences(req.session.userId!);
+      
+      if (!prefs) {
+        prefs = await storage.createUserPreferences({ userId: req.session.userId! });
+      }
+      
+      const updated = await storage.updateUserPreferences(req.session.userId!, req.body);
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update preferences" });
+    }
+  });
+
+  // Dashboard routes
+  app.get("/api/dashboard/stats", requireAuth, async (req, res) => {
+    const stats = await storage.getDashboardStats();
+    res.json(stats);
+  });
+
+  app.get("/api/dashboard/decisions-due", requireAuth, async (req, res) => {
+    const decisions = await storage.getDecisionsDueSoon(14);
+    res.json(decisions);
+  });
+
+  app.get("/api/dashboard/top-risks", requireAuth, async (req, res) => {
+    const risks = await storage.getTopRisks(10);
+    res.json(risks);
+  });
+
+  // Portfolio routes
+  app.get("/api/portfolios", requireAuth, async (req, res) => {
+    const portfolios = await storage.getAllPortfolios();
+    res.json(portfolios);
+  });
+
+  app.get("/api/portfolios/:id", requireAuth, async (req, res) => {
+    const portfolio = await storage.getPortfolio(req.params.id);
+    if (!portfolio) {
+      return res.status(404).json({ error: "Portfolio not found" });
+    }
+    res.json(portfolio);
+  });
+
+  app.post("/api/portfolios", requireAdmin, async (req, res) => {
+    try {
+      const data = insertPortfolioSchema.parse(req.body);
+      const portfolio = await storage.createPortfolio({
+        ...data,
+        updatedBy: req.session.userId,
+      });
+      res.status(201).json(portfolio);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create portfolio" });
+    }
+  });
+
+  app.patch("/api/portfolios/:id", requireAdmin, async (req, res) => {
+    try {
+      const updated = await storage.updatePortfolio(req.params.id, {
+        ...req.body,
+        updatedBy: req.session.userId,
+      });
+      if (updated) {
+        res.json(updated);
+      } else {
+        res.status(404).json({ error: "Portfolio not found" });
+      }
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update portfolio" });
+    }
+  });
+
+  app.delete("/api/portfolios/:id", requireSuperAdmin, async (req, res) => {
+    await storage.deletePortfolio(req.params.id);
+    res.json({ success: true });
+  });
+
+  // Stakeholder routes
+  app.get("/api/portfolios/:portfolioId/stakeholders", requireAuth, async (req, res) => {
+    const stakeholders = await storage.getStakeholdersByPortfolio(req.params.portfolioId);
+    res.json(stakeholders);
+  });
+
+  app.post("/api/stakeholders", requireAdmin, async (req, res) => {
+    try {
+      const data = insertStakeholderSchema.parse(req.body);
+      const stakeholder = await storage.createStakeholder(data);
+      res.status(201).json(stakeholder);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create stakeholder" });
+    }
+  });
+
+  // Initiative routes
+  app.get("/api/initiatives", requireAuth, async (req, res) => {
+    const { portfolioId } = req.query;
+    if (portfolioId) {
+      const initiatives = await storage.getInitiativesByPortfolio(portfolioId as string);
+      res.json(initiatives);
+    } else {
+      const initiatives = await storage.getAllInitiatives();
+      res.json(initiatives);
+    }
+  });
+
+  app.get("/api/initiatives/:id", requireAuth, async (req, res) => {
+    const initiative = await storage.getInitiative(req.params.id);
+    if (!initiative) {
+      return res.status(404).json({ error: "Initiative not found" });
+    }
+    res.json(initiative);
+  });
+
+  app.post("/api/initiatives", requireAdmin, async (req, res) => {
+    try {
+      const code = await storage.getNextInitiativeCode();
+      const data = insertInitiativeSchema.parse(req.body);
+      const initiative = await storage.createInitiative({
+        ...data,
+        code,
+        updatedBy: req.session.userId,
+      });
+      res.status(201).json(initiative);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create initiative" });
+    }
+  });
+
+  app.patch("/api/initiatives/:id", requireAdmin, async (req, res) => {
+    try {
+      const existing = await storage.getInitiative(req.params.id);
+      if (!existing) {
+        return res.status(404).json({ error: "Initiative not found" });
+      }
+
+      const updated = await storage.updateInitiative(req.params.id, {
+        ...req.body,
+        updatedBy: req.session.userId,
+      });
+
+      // Log significant changes
+      const changeableFields = ['priority', 'rag', 'stage', 'owner'] as const;
+      for (const field of changeableFields) {
+        if (req.body[field] && req.body[field] !== existing[field]) {
+          await storage.createChangeLog({
+            entityType: 'initiative',
+            entityId: req.params.id,
+            changeType: field === 'priority' ? 'PRIORITY_CHANGE' : 
+                       field === 'rag' ? 'RAG_CHANGE' : 
+                       field === 'owner' ? 'OWNER_CHANGE' : 'STATUS_CHANGE',
+            previousValue: String(existing[field]),
+            newValue: String(req.body[field]),
+            reasonForChange: req.body.changeReason || null,
+            approvedBy: req.session.userId,
+          });
+        }
+      }
+
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update initiative" });
+    }
+  });
+
+  app.delete("/api/initiatives/:id", requireSuperAdmin, async (req, res) => {
+    await storage.deleteInitiative(req.params.id);
+    res.json({ success: true });
+  });
+
+  // Risk routes
+  app.get("/api/risks", requireAuth, async (req, res) => {
+    const { portfolioId, initiativeId } = req.query;
+    if (portfolioId) {
+      const risks = await storage.getRisksByPortfolio(portfolioId as string);
+      res.json(risks);
+    } else if (initiativeId) {
+      const risks = await storage.getRisksByInitiative(initiativeId as string);
+      res.json(risks);
+    } else {
+      const risks = await storage.getAllRisks();
+      res.json(risks);
+    }
+  });
+
+  app.post("/api/risks", requireAdmin, async (req, res) => {
+    try {
+      const code = await storage.getNextRiskCode();
+      const data = insertRiskSchema.parse(req.body);
+      const risk = await storage.createRisk({
+        ...data,
+        code,
+        updatedBy: req.session.userId,
+      });
+      res.status(201).json(risk);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create risk" });
+    }
+  });
+
+  app.patch("/api/risks/:id", requireAdmin, async (req, res) => {
+    try {
+      const updated = await storage.updateRisk(req.params.id, {
+        ...req.body,
+        updatedBy: req.session.userId,
+      });
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update risk" });
+    }
+  });
+
+  app.delete("/api/risks/:id", requireSuperAdmin, async (req, res) => {
+    await storage.deleteRisk(req.params.id);
+    res.json({ success: true });
+  });
+
+  // Decision routes
+  app.get("/api/decisions", requireAuth, async (req, res) => {
+    const { portfolioId, initiativeId } = req.query;
+    if (portfolioId) {
+      const decisions = await storage.getDecisionsByPortfolio(portfolioId as string);
+      res.json(decisions);
+    } else if (initiativeId) {
+      const decisions = await storage.getDecisionsByInitiative(initiativeId as string);
+      res.json(decisions);
+    } else {
+      const decisions = await storage.getAllDecisions();
+      res.json(decisions);
+    }
+  });
+
+  app.post("/api/decisions", requireAdmin, async (req, res) => {
+    try {
+      const code = await storage.getNextDecisionCode();
+      const data = insertDecisionSchema.parse(req.body);
+      const decision = await storage.createDecision({
+        ...data,
+        code,
+        updatedBy: req.session.userId,
+      });
+      res.status(201).json(decision);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create decision" });
+    }
+  });
+
+  app.patch("/api/decisions/:id", requireAdmin, async (req, res) => {
+    try {
+      const updated = await storage.updateDecision(req.params.id, {
+        ...req.body,
+        updatedBy: req.session.userId,
+      });
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update decision" });
+    }
+  });
+
+  app.delete("/api/decisions/:id", requireSuperAdmin, async (req, res) => {
+    await storage.deleteDecision(req.params.id);
+    res.json({ success: true });
+  });
+
+  // Milestone routes
+  app.get("/api/milestones", requireAuth, async (req, res) => {
+    const { initiativeId } = req.query;
+    if (initiativeId) {
+      const milestones = await storage.getMilestonesByInitiative(initiativeId as string);
+      res.json(milestones);
+    } else {
+      res.json([]);
+    }
+  });
+
+  app.post("/api/milestones", requireAdmin, async (req, res) => {
+    try {
+      const data = insertMilestoneSchema.parse(req.body);
+      const milestone = await storage.createMilestone(data);
+      res.status(201).json(milestone);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create milestone" });
+    }
+  });
+
+  app.patch("/api/milestones/:id", requireAdmin, async (req, res) => {
+    try {
+      const updated = await storage.updateMilestone(req.params.id, req.body);
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update milestone" });
+    }
+  });
+
+  app.delete("/api/milestones/:id", requireSuperAdmin, async (req, res) => {
+    await storage.deleteMilestone(req.params.id);
+    res.json({ success: true });
+  });
+
+  // Evaluation routes
+  app.get("/api/evaluations", requireAuth, async (req, res) => {
+    const { portfolioId, initiativeId, active } = req.query;
+    if (portfolioId) {
+      const evaluations = await storage.getEvaluationsByPortfolio(portfolioId as string);
+      res.json(evaluations);
+    } else if (initiativeId) {
+      const evaluations = await storage.getEvaluationsByInitiative(initiativeId as string);
+      res.json(evaluations);
+    } else if (active === "true") {
+      const evaluations = await storage.getActiveEvaluations();
+      res.json(evaluations);
+    } else {
+      const evaluations = await storage.getAllEvaluations();
+      res.json(evaluations);
+    }
+  });
+
+  app.get("/api/evaluations/:id", requireAuth, async (req, res) => {
+    const evaluation = await storage.getEvaluation(req.params.id);
+    if (!evaluation) {
+      return res.status(404).json({ error: "Evaluation not found" });
+    }
+    res.json(evaluation);
+  });
+
+  app.post("/api/evaluations", requireAdmin, async (req, res) => {
+    try {
+      const data = insertEvaluationSchema.parse(req.body);
+      const evaluation = await storage.createEvaluation({
+        ...data,
+        updatedBy: req.session.userId,
+      });
+      res.status(201).json(evaluation);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create evaluation" });
+    }
+  });
+
+  app.patch("/api/evaluations/:id", requireAdmin, async (req, res) => {
+    try {
+      const updated = await storage.updateEvaluation(req.params.id, {
+        ...req.body,
+        updatedBy: req.session.userId,
+      });
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update evaluation" });
+    }
+  });
+
+  app.delete("/api/evaluations/:id", requireSuperAdmin, async (req, res) => {
+    await storage.deleteEvaluation(req.params.id);
+    res.json({ success: true });
+  });
+
+  // Evaluation Candidates routes
+  app.get("/api/evaluations/:evaluationId/candidates", requireAuth, async (req, res) => {
+    const candidates = await storage.getCandidatesByEvaluation(req.params.evaluationId);
+    res.json(candidates);
+  });
+
+  app.post("/api/candidates", requireAdmin, async (req, res) => {
+    try {
+      const data = insertEvaluationCandidateSchema.parse(req.body);
+      const candidate = await storage.createCandidate(data);
+      res.status(201).json(candidate);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create candidate" });
+    }
+  });
+
+  app.delete("/api/candidates/:id", requireAdmin, async (req, res) => {
+    await storage.deleteCandidate(req.params.id);
+    res.json({ success: true });
+  });
+
+  // Criteria Templates routes
+  app.get("/api/criteria-templates", requireAuth, async (req, res) => {
+    const templates = await storage.getAllCriteriaTemplates();
+    res.json(templates);
+  });
+
+  app.get("/api/criteria-templates/:id", requireAuth, async (req, res) => {
+    const template = await storage.getCriteriaTemplate(req.params.id);
+    if (!template) {
+      return res.status(404).json({ error: "Template not found" });
+    }
+    const templateCriteria = await storage.getCriteriaByTemplate(req.params.id);
+    res.json({ ...template, criteria: templateCriteria });
+  });
+
+  app.post("/api/criteria-templates", requireSuperAdmin, async (req, res) => {
+    try {
+      const data = insertCriteriaTemplateSchema.parse(req.body);
+      const template = await storage.createCriteriaTemplate(data);
+      res.status(201).json(template);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create template" });
+    }
+  });
+
+  app.delete("/api/criteria-templates/:id", requireSuperAdmin, async (req, res) => {
+    await storage.deleteCriteriaTemplate(req.params.id);
+    res.json({ success: true });
+  });
+
+  // Criteria routes
+  app.get("/api/evaluations/:evaluationId/criteria", requireAuth, async (req, res) => {
+    const criteriaList = await storage.getCriteriaByEvaluation(req.params.evaluationId);
+    res.json(criteriaList);
+  });
+
+  app.post("/api/criteria", requireAdmin, async (req, res) => {
+    try {
+      const data = insertCriteriaSchema.parse(req.body);
+      const criteriaItem = await storage.createCriteria(data);
+      res.status(201).json(criteriaItem);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create criteria" });
+    }
+  });
+
+  app.patch("/api/criteria/:id", requireAdmin, async (req, res) => {
+    try {
+      const updated = await storage.updateCriteria(req.params.id, req.body);
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update criteria" });
+    }
+  });
+
+  app.delete("/api/criteria/:id", requireAdmin, async (req, res) => {
+    await storage.deleteCriteria(req.params.id);
+    res.json({ success: true });
+  });
+
+  // Reviewers routes
+  app.get("/api/evaluations/:evaluationId/reviewers", requireAuth, async (req, res) => {
+    const reviewerList = await storage.getReviewersByEvaluation(req.params.evaluationId);
+    res.json(reviewerList);
+  });
+
+  app.post("/api/reviewers", requireAdmin, async (req, res) => {
+    try {
+      const data = insertReviewerSchema.parse(req.body);
+      const reviewer = await storage.createReviewer(data);
+      res.status(201).json(reviewer);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create reviewer" });
+    }
+  });
+
+  app.delete("/api/reviewers/:id", requireAdmin, async (req, res) => {
+    await storage.deleteReviewer(req.params.id);
+    res.json({ success: true });
+  });
+
+  // Scores routes
+  app.get("/api/evaluations/:evaluationId/scores", requireAuth, async (req, res) => {
+    const scoresList = await storage.getScoresByEvaluation(req.params.evaluationId);
+    res.json(scoresList);
+  });
+
+  app.post("/api/scores", requireAuth, async (req, res) => {
+    try {
+      const data = insertScoreSchema.parse(req.body);
+      const score = await storage.upsertScore(data);
+      res.status(201).json(score);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to save score" });
+    }
+  });
+
+  // Weekly Snapshots routes
+  app.get("/api/portfolios/:portfolioId/snapshots", requireAuth, async (req, res) => {
+    const snapshots = await storage.getSnapshotsByPortfolio(req.params.portfolioId);
+    res.json(snapshots);
+  });
+
+  app.get("/api/snapshots/:id", requireAuth, async (req, res) => {
+    const snapshot = await storage.getWeeklySnapshot(req.params.id);
+    if (!snapshot) {
+      return res.status(404).json({ error: "Snapshot not found" });
+    }
+    res.json(snapshot);
+  });
+
+  app.post("/api/snapshots", requireAdmin, async (req, res) => {
+    try {
+      const { portfolioId, weekStart, weekEnd, headline, summary, executiveInterpretation } = req.body;
+      
+      // Gather current data for the snapshot
+      const initiatives = await storage.getInitiativesByPortfolio(portfolioId);
+      const risksData = await storage.getRisksByPortfolio(portfolioId);
+      const decisionsData = await storage.getDecisionsByPortfolio(portfolioId);
+      
+      const snapshot = await storage.createWeeklySnapshot({
+        portfolioId,
+        weekStart: new Date(weekStart),
+        weekEnd: new Date(weekEnd),
+        headline,
+        summary,
+        executiveInterpretation,
+        initiativesJson: initiatives,
+        risksJson: risksData,
+        decisionsJson: decisionsData,
+        milestonesJson: [],
+        generatedBy: req.session.userId,
+      });
+      
+      res.status(201).json(snapshot);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create snapshot" });
+    }
+  });
+
+  // Decision Gates routes
+  app.get("/api/decision-gates", requireAuth, async (req, res) => {
+    const { initiativeId, evaluationId } = req.query;
+    if (initiativeId) {
+      const gates = await storage.getDecisionGatesByInitiative(initiativeId as string);
+      res.json(gates);
+    } else if (evaluationId) {
+      const gates = await storage.getDecisionGatesByEvaluation(evaluationId as string);
+      res.json(gates);
+    } else {
+      res.json([]);
+    }
+  });
+
+  app.post("/api/decision-gates", requireAdmin, async (req, res) => {
+    try {
+      const data = insertDecisionGateSchema.parse(req.body);
+      const gate = await storage.createDecisionGate(data);
+      res.status(201).json(gate);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create decision gate" });
+    }
+  });
+
+  app.patch("/api/decision-gates/:id", requireAdmin, async (req, res) => {
+    try {
+      const updated = await storage.updateDecisionGate(req.params.id, req.body);
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update decision gate" });
+    }
+  });
+
+  // Assumptions routes
+  app.get("/api/assumptions", requireAuth, async (req, res) => {
+    const { portfolioId, initiativeId, evaluationId } = req.query;
+    if (portfolioId) {
+      const assumptions = await storage.getAssumptionsByPortfolio(portfolioId as string);
+      res.json(assumptions);
+    } else if (initiativeId) {
+      const assumptions = await storage.getAssumptionsByInitiative(initiativeId as string);
+      res.json(assumptions);
+    } else if (evaluationId) {
+      const assumptions = await storage.getAssumptionsByEvaluation(evaluationId as string);
+      res.json(assumptions);
+    } else {
+      res.json([]);
+    }
+  });
+
+  app.post("/api/assumptions", requireAdmin, async (req, res) => {
+    try {
+      const data = insertAssumptionSchema.parse(req.body);
+      const assumption = await storage.createAssumption({
+        ...data,
+        updatedBy: req.session.userId,
+      });
+      res.status(201).json(assumption);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create assumption" });
+    }
+  });
+
+  app.patch("/api/assumptions/:id", requireAdmin, async (req, res) => {
+    try {
+      const updated = await storage.updateAssumption(req.params.id, {
+        ...req.body,
+        updatedBy: req.session.userId,
+      });
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update assumption" });
+    }
+  });
+
+  // Change Logs routes
+  app.get("/api/change-logs", requireAuth, async (req, res) => {
+    const { entityType, entityId } = req.query;
+    if (entityType && entityId) {
+      const logs = await storage.getChangeLogsByEntity(entityType as string, entityId as string);
+      res.json(logs);
+    } else {
+      res.json([]);
+    }
+  });
 
   return httpServer;
 }
