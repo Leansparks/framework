@@ -1,0 +1,190 @@
+You are Replit AI. Build a reusable internal web app for UAE (single organization, NOT multi-tenant) called:
+
+UAE Portfolio & Evaluation OS
+
+Goal: Manage many portfolios, initiatives, product/vendor evaluations, and consulting-grade real-time reporting. Must support RBAC with SUPER_ADMIN, ADMIN, USER, and per-user Preferences. Provide exports in PDF, Word (.docx), and Excel (.xlsx).
+
+========================
+STACK (MANDATORY)
+========================
+- Next.js 14+ (App Router) + TypeScript
+- TailwindCSS + shadcn/ui (clean executive UI)
+- Supabase (Postgres + Auth + Storage)
+- Validation: zod + react-hook-form
+- Exports (server-side):
+  - PDF: Playwright (HTML -> PDF)
+  - Excel: exceljs
+  - Word: docxtpl (preferred) OR docx template library (must output .docx)
+- Deployable and secure. Use Supabase Row Level Security.
+
+========================
+AUTH + ROLES (MANDATORY)
+========================
+Use Supabase Auth (email/password). Create an internal roles system:
+
+Roles:
+- SUPER_ADMIN: full access (including user/role management, template management, exports, deletes)
+- ADMIN: manage data + exports; can create users but cannot change SUPER_ADMIN role or deactivate SUPER_ADMIN
+- USER: read all business data; can edit only:
+  - their own preferences
+  - their own evaluation scores if assigned as a reviewer
+  - (optional) notes fields; do NOT allow user to delete records
+
+Seed credentials via environment variables:
+- SUPER_ADMIN_EMAIL
+- SUPER_ADMIN_PASSWORD
+On first run, ensure this user exists in Supabase Auth AND in profiles table as SUPER_ADMIN.
+
+User Preferences table must store:
+- timezone (default Asia/Dubai)
+- date format (default DD/MM/YYYY)
+- language (default en)
+- default dashboard view (org vs portfolio)
+- notifications_enabled (boolean, default true)
+
+========================
+CORE APP FEATURES
+========================
+A) Portfolios & Initiatives
+- Many portfolios. Each portfolio has many initiatives.
+- Initiatives have RAG, readiness (1–5), priority (1=highest), stage, owner, dates.
+- Initiative dependencies (initiative A depends on initiative B).
+
+B) Logs
+- Decision Log: decision_needed, options, recommendation, owner, due_date, status
+- Risk Register: likelihood (1–5), impact (1–5), mitigation, owner, status, RAG
+- Milestones: week label, deliverable_name, due_date, status, RAG
+
+C) Product/Vendor Evaluations (IMPORTANT)
+- Each evaluation belongs to an initiative or portfolio.
+- Score scale: 1–5
+- Support multiple reviewers
+- Criteria templates with weights (0–100)
+- Candidates list (vendor/product)
+- Each reviewer scores each candidate vs each criterion:
+  - score 1–5
+  - rationale text
+  - evidence_link
+- Compute:
+  - avg score per candidate/criterion
+  - weighted totals per candidate
+  - disagreement flag if std dev >= 1.0 for any criterion/candidate
+
+D) Consulting-grade Reporting
+- Home dashboard:
+  - Decisions due in next 14 days
+  - Top risks by severity (likelihood*impact)
+  - Red initiatives
+  - Active evaluations
+  - last updated timestamps
+- Weekly Snapshot:
+  - Generate a frozen snapshot (read-only) for a portfolio with:
+    - top initiatives table
+    - decisions due
+    - top risks
+    - milestones this week
+    - summary text
+  - Save snapshot content as JSON for audit/history
+  - Export snapshot to PDF + DOCX + XLSX
+  - Store exports in Supabase Storage; list & download in UI
+
+========================
+PAGES / ROUTES (MVP)
+========================
+1) /login
+2) / (Org Dashboard)
+3) /portfolios (list/create)
+4) /portfolios/[id] (overview + initiatives + logs + evaluations + weekly snapshots)
+5) /initiatives/[id] (detail + tabs: risks/decisions/milestones/evaluations/notes)
+6) /evaluations (list/create)
+7) /evaluations/[id] (candidates + criteria/weights + reviewers + scoring grid + results + exports)
+8) /me/preferences (user preferences)
+9) /admin/users (SUPER_ADMIN, ADMIN)
+10) /settings/templates (SUPER_ADMIN) criteria templates library
+
+========================
+DATABASE SCHEMA (Postgres / Supabase)
+========================
+Use UUID PKs. Add created_at, updated_at, updated_by to most tables. Enable RLS on all tables.
+
+Tables:
+- profiles(id uuid PK = auth.users.id, email, full_name, role enum, is_active bool)
+- user_preferences(id, user_id FK, timezone, date_format, language, default_dashboard_view, notifications_enabled)
+- portfolios(id, name, objective, sponsor, timeframe, status, rag)
+- stakeholders(id, portfolio_id, name, title, department, email, phone, notes)
+- initiatives(id, portfolio_id, code unique INI-001..., title, problem, target_users, expected_outcomes, owner, stage, priority int, readiness int, rag, start_date, due_date)
+- initiative_dependencies(id, initiative_id, depends_on_initiative_id, note, unique pair)
+- risks(id, portfolio_id nullable, initiative_id nullable, code unique RSK-001..., risk, likelihood, impact, mitigation, owner, status, rag)
+- decisions(id, portfolio_id nullable, initiative_id nullable, code unique DEC-001..., decision_needed, options, recommendation, decision_owner, due_date, status)
+- milestones(id, initiative_id, week_label, deliverable_name, due_date, status, rag, notes)
+- evaluations(id, portfolio_id nullable, initiative_id nullable, title, evaluation_type enum, status, start_date, end_date, notes)
+- evaluation_candidates(id, evaluation_id, vendor_name, product_name, category, region, website, notes)
+- criteria_templates(id, name, description)
+- criteria(id, template_id, name, category, weight int 0-100, sort_order)
+- reviewers(id, evaluation_id, name, title, department, email)
+- scores(id, candidate_id, criteria_id, reviewer_id, score 1-5, rationale, evidence_link, unique(candidate_id, criteria_id, reviewer_id))
+- weekly_snapshots(id, portfolio_id, week_start, week_end, headline, summary, initiatives_json, risks_json, decisions_json, milestones_json, generated_by)
+- exports(id, entity_type, entity_id, file_type enum(pdf/docx/xlsx), storage_path, created_by)
+
+Auto-code generation:
+- INI-001, RSK-001, DEC-001 using DB sequence or server logic.
+
+========================
+RLS POLICIES (MANDATORY)
+========================
+Implement helper functions:
+- current_role()
+- is_super_admin()
+- is_admin()
+
+Policies:
+- SUPER_ADMIN: full read/write on all tables
+- ADMIN: full read/write on business tables; limited on profiles (cannot modify SUPER_ADMIN role or deactivate SUPER_ADMIN)
+- USER: read-only on business tables, except:
+  - can insert/update their own scores when they match a reviewer email on that evaluation
+  - can update their own user_preferences
+  - can update “notes” fields only (optional; safe)
+
+========================
+EXPORTS (MUST WORK)
+========================
+Implement API routes:
+- /api/export/weekly-snapshot/[id]?type=pdf|docx|xlsx
+- /api/export/evaluation/[id]?type=pdf|docx|xlsx
+- /api/export/portfolio-register/[portfolioId]?type=xlsx
+
+PDF: create a clean consulting memo layout via HTML template and Playwright.
+DOCX: generate via docxtpl using a .docx template stored in repo (include template file).
+XLSX: exceljs generate workbook with proper sheets and headers.
+
+Upload files to Supabase Storage, save record in exports table, return signed download URL.
+
+========================
+USER PREFERENCES EFFECT
+========================
+- Use timezone/date_format in UI rendering for dates.
+- default_dashboard_view controls landing section view.
+- language is stored; UI can remain English but structure must support future.
+
+========================
+SETUP + SEED
+========================
+- Provide .env.example with required keys:
+  - NEXT_PUBLIC_SUPABASE_URL
+  - NEXT_PUBLIC_SUPABASE_ANON_KEY
+  - SUPABASE_SERVICE_ROLE_KEY
+  - SUPER_ADMIN_EMAIL
+  - SUPER_ADMIN_PASSWORD
+- On first run, a script/route ensures super admin exists and creates profile row.
+- Include README with setup steps and migration instructions.
+
+========================
+QUALITY
+========================
+- Clean folder structure, typed Supabase client, server actions where appropriate.
+- Table components with sorting/filtering.
+- RAG badges.
+- Snapshot history as read-only (audit-safe).
+- Minimal but professional styling.
+
+Now implement the app end-to-end in this Replit project with working auth, RBAC, core CRUD, evaluations, weekly snapshots, and exports.
