@@ -1,8 +1,9 @@
+import { db } from "./db";
+import { eq, and, desc, asc, gte, lte, sql, or, inArray } from "drizzle-orm";
 import {
-  profiles, userPreferences, portfolios, stakeholders, initiatives,
-  initiativeDependencies, risks, decisions, milestones, evaluations,
-  evaluationCandidates, criteriaTemplates, criteria, reviewers, scores,
-  weeklySnapshots, exports, decisionGates, assumptions, changeLogs,
+  profiles, userPreferences, portfolios, stakeholders, initiatives, initiativeDependencies,
+  risks, decisions, milestones, evaluations, evaluationCandidates, criteriaTemplates,
+  criteria, reviewers, scores, weeklySnapshots, exports, decisionGates, assumptions, changeLogs,
   type Profile, type InsertProfile, type UserPreferences, type InsertUserPreferences,
   type Portfolio, type InsertPortfolio, type Stakeholder, type InsertStakeholder,
   type Initiative, type InsertInitiative, type Risk, type InsertRisk,
@@ -10,226 +11,235 @@ import {
   type Evaluation, type InsertEvaluation, type EvaluationCandidate, type InsertEvaluationCandidate,
   type CriteriaTemplate, type InsertCriteriaTemplate, type Criteria, type InsertCriteria,
   type Reviewer, type InsertReviewer, type Score, type InsertScore,
-  type WeeklySnapshot, type InsertWeeklySnapshot, type Export, type InsertExport,
-  type DecisionGate, type InsertDecisionGate, type Assumption, type InsertAssumption,
-  type ChangeLog, type InsertChangeLog, type InitiativeDependency, type InsertInitiativeDependency,
+  type WeeklySnapshot, type InsertWeeklySnapshot, type DecisionGate, type InsertDecisionGate,
+  type Assumption, type InsertAssumption, type ChangeLog, type InsertChangeLog,
 } from "@shared/schema";
-import { db } from "./db";
-import { eq, and, desc, asc, gte, lte, sql, or, isNull, count } from "drizzle-orm";
 
 export interface IStorage {
   // Profiles
   getProfile(id: string): Promise<Profile | undefined>;
   getProfileByEmail(email: string): Promise<Profile | undefined>;
-  createProfile(profile: InsertProfile): Promise<Profile>;
-  updateProfile(id: string, profile: Partial<InsertProfile>): Promise<Profile | undefined>;
   getAllProfiles(): Promise<Profile[]>;
+  createProfile(data: InsertProfile): Promise<Profile>;
+  updateProfile(id: string, data: Partial<InsertProfile>): Promise<Profile | undefined>;
   
   // User Preferences
   getUserPreferences(userId: string): Promise<UserPreferences | undefined>;
-  createUserPreferences(prefs: InsertUserPreferences): Promise<UserPreferences>;
-  updateUserPreferences(userId: string, prefs: Partial<InsertUserPreferences>): Promise<UserPreferences | undefined>;
+  createUserPreferences(data: InsertUserPreferences): Promise<UserPreferences>;
+  updateUserPreferences(userId: string, data: Partial<InsertUserPreferences>): Promise<UserPreferences | undefined>;
+  
+  // Dashboard
+  getDashboardStats(): Promise<{ decisionsDueSoon: number; topRisksCount: number; redInitiatives: number; activeEvaluations: number }>;
+  getDecisionsDueSoon(days: number): Promise<Decision[]>;
+  getTopRisks(limit: number): Promise<Risk[]>;
   
   // Portfolios
   getPortfolio(id: string): Promise<Portfolio | undefined>;
   getAllPortfolios(): Promise<Portfolio[]>;
-  createPortfolio(portfolio: InsertPortfolio): Promise<Portfolio>;
-  updatePortfolio(id: string, portfolio: Partial<InsertPortfolio>): Promise<Portfolio | undefined>;
-  deletePortfolio(id: string): Promise<boolean>;
+  createPortfolio(data: InsertPortfolio): Promise<Portfolio>;
+  updatePortfolio(id: string, data: Partial<InsertPortfolio>): Promise<Portfolio | undefined>;
+  deletePortfolio(id: string): Promise<void>;
   
   // Stakeholders
   getStakeholdersByPortfolio(portfolioId: string): Promise<Stakeholder[]>;
-  createStakeholder(stakeholder: InsertStakeholder): Promise<Stakeholder>;
-  updateStakeholder(id: string, stakeholder: Partial<InsertStakeholder>): Promise<Stakeholder | undefined>;
-  deleteStakeholder(id: string): Promise<boolean>;
+  createStakeholder(data: InsertStakeholder): Promise<Stakeholder>;
   
   // Initiatives
   getInitiative(id: string): Promise<Initiative | undefined>;
-  getInitiativesByPortfolio(portfolioId: string): Promise<Initiative[]>;
   getAllInitiatives(): Promise<Initiative[]>;
-  createInitiative(initiative: InsertInitiative): Promise<Initiative>;
-  updateInitiative(id: string, initiative: Partial<InsertInitiative>): Promise<Initiative | undefined>;
-  deleteInitiative(id: string): Promise<boolean>;
+  getInitiativesByPortfolio(portfolioId: string): Promise<Initiative[]>;
+  createInitiative(data: InsertInitiative & { code: string }): Promise<Initiative>;
+  updateInitiative(id: string, data: Partial<InsertInitiative>): Promise<Initiative | undefined>;
+  deleteInitiative(id: string): Promise<void>;
   getNextInitiativeCode(): Promise<string>;
   
-  // Initiative Dependencies
-  getInitiativeDependencies(initiativeId: string): Promise<InitiativeDependency[]>;
-  createInitiativeDependency(dep: InsertInitiativeDependency): Promise<InitiativeDependency>;
-  deleteInitiativeDependency(id: string): Promise<boolean>;
-  
   // Risks
-  getRisk(id: string): Promise<Risk | undefined>;
+  getAllRisks(): Promise<Risk[]>;
   getRisksByPortfolio(portfolioId: string): Promise<Risk[]>;
   getRisksByInitiative(initiativeId: string): Promise<Risk[]>;
-  getAllRisks(): Promise<Risk[]>;
-  getTopRisks(limit: number): Promise<Risk[]>;
-  createRisk(risk: InsertRisk): Promise<Risk>;
-  updateRisk(id: string, risk: Partial<InsertRisk>): Promise<Risk | undefined>;
-  deleteRisk(id: string): Promise<boolean>;
+  createRisk(data: InsertRisk & { code: string }): Promise<Risk>;
+  updateRisk(id: string, data: Partial<InsertRisk>): Promise<Risk | undefined>;
+  deleteRisk(id: string): Promise<void>;
   getNextRiskCode(): Promise<string>;
   
   // Decisions
-  getDecision(id: string): Promise<Decision | undefined>;
+  getAllDecisions(): Promise<Decision[]>;
   getDecisionsByPortfolio(portfolioId: string): Promise<Decision[]>;
   getDecisionsByInitiative(initiativeId: string): Promise<Decision[]>;
-  getAllDecisions(): Promise<Decision[]>;
-  getDecisionsDueSoon(days: number): Promise<Decision[]>;
-  createDecision(decision: InsertDecision): Promise<Decision>;
-  updateDecision(id: string, decision: Partial<InsertDecision>): Promise<Decision | undefined>;
-  deleteDecision(id: string): Promise<boolean>;
+  createDecision(data: InsertDecision & { code: string }): Promise<Decision>;
+  updateDecision(id: string, data: Partial<InsertDecision>): Promise<Decision | undefined>;
+  deleteDecision(id: string): Promise<void>;
   getNextDecisionCode(): Promise<string>;
   
   // Milestones
   getMilestonesByInitiative(initiativeId: string): Promise<Milestone[]>;
-  createMilestone(milestone: InsertMilestone): Promise<Milestone>;
-  updateMilestone(id: string, milestone: Partial<InsertMilestone>): Promise<Milestone | undefined>;
-  deleteMilestone(id: string): Promise<boolean>;
+  createMilestone(data: InsertMilestone): Promise<Milestone>;
+  updateMilestone(id: string, data: Partial<InsertMilestone>): Promise<Milestone | undefined>;
+  deleteMilestone(id: string): Promise<void>;
   
   // Evaluations
   getEvaluation(id: string): Promise<Evaluation | undefined>;
-  getEvaluationsByPortfolio(portfolioId: string): Promise<Evaluation[]>;
-  getEvaluationsByInitiative(initiativeId: string): Promise<Evaluation[]>;
   getAllEvaluations(): Promise<Evaluation[]>;
   getActiveEvaluations(): Promise<Evaluation[]>;
-  createEvaluation(evaluation: InsertEvaluation): Promise<Evaluation>;
-  updateEvaluation(id: string, evaluation: Partial<InsertEvaluation>): Promise<Evaluation | undefined>;
-  deleteEvaluation(id: string): Promise<boolean>;
+  getEvaluationsByPortfolio(portfolioId: string): Promise<Evaluation[]>;
+  getEvaluationsByInitiative(initiativeId: string): Promise<Evaluation[]>;
+  createEvaluation(data: InsertEvaluation): Promise<Evaluation>;
+  updateEvaluation(id: string, data: Partial<InsertEvaluation>): Promise<Evaluation | undefined>;
+  deleteEvaluation(id: string): Promise<void>;
   
   // Evaluation Candidates
   getCandidatesByEvaluation(evaluationId: string): Promise<EvaluationCandidate[]>;
-  createCandidate(candidate: InsertEvaluationCandidate): Promise<EvaluationCandidate>;
-  updateCandidate(id: string, candidate: Partial<InsertEvaluationCandidate>): Promise<EvaluationCandidate | undefined>;
-  deleteCandidate(id: string): Promise<boolean>;
+  createCandidate(data: InsertEvaluationCandidate): Promise<EvaluationCandidate>;
+  deleteCandidate(id: string): Promise<void>;
   
   // Criteria Templates
   getCriteriaTemplate(id: string): Promise<CriteriaTemplate | undefined>;
   getAllCriteriaTemplates(): Promise<CriteriaTemplate[]>;
-  createCriteriaTemplate(template: InsertCriteriaTemplate): Promise<CriteriaTemplate>;
-  updateCriteriaTemplate(id: string, template: Partial<InsertCriteriaTemplate>): Promise<CriteriaTemplate | undefined>;
-  deleteCriteriaTemplate(id: string): Promise<boolean>;
+  createCriteriaTemplate(data: InsertCriteriaTemplate): Promise<CriteriaTemplate>;
+  deleteCriteriaTemplate(id: string): Promise<void>;
   
   // Criteria
   getCriteriaByTemplate(templateId: string): Promise<Criteria[]>;
   getCriteriaByEvaluation(evaluationId: string): Promise<Criteria[]>;
-  createCriteria(criteria: InsertCriteria): Promise<Criteria>;
-  updateCriteria(id: string, criteria: Partial<InsertCriteria>): Promise<Criteria | undefined>;
-  deleteCriteria(id: string): Promise<boolean>;
+  createCriteria(data: InsertCriteria): Promise<Criteria>;
+  updateCriteria(id: string, data: Partial<InsertCriteria>): Promise<Criteria | undefined>;
+  deleteCriteria(id: string): Promise<void>;
   
   // Reviewers
   getReviewersByEvaluation(evaluationId: string): Promise<Reviewer[]>;
-  createReviewer(reviewer: InsertReviewer): Promise<Reviewer>;
-  deleteReviewer(id: string): Promise<boolean>;
+  createReviewer(data: InsertReviewer): Promise<Reviewer>;
+  deleteReviewer(id: string): Promise<void>;
   
   // Scores
-  getScoresByCandidate(candidateId: string): Promise<Score[]>;
-  getScoresByReviewer(reviewerId: string): Promise<Score[]>;
   getScoresByEvaluation(evaluationId: string): Promise<Score[]>;
-  createScore(score: InsertScore): Promise<Score>;
-  updateScore(id: string, score: Partial<InsertScore>): Promise<Score | undefined>;
-  upsertScore(score: InsertScore): Promise<Score>;
+  upsertScore(data: InsertScore): Promise<Score>;
   
   // Weekly Snapshots
   getWeeklySnapshot(id: string): Promise<WeeklySnapshot | undefined>;
   getSnapshotsByPortfolio(portfolioId: string): Promise<WeeklySnapshot[]>;
-  createWeeklySnapshot(snapshot: InsertWeeklySnapshot): Promise<WeeklySnapshot>;
-  
-  // Exports
-  getExportsByEntity(entityType: string, entityId: string): Promise<Export[]>;
-  createExport(exp: InsertExport): Promise<Export>;
+  createWeeklySnapshot(data: InsertWeeklySnapshot): Promise<WeeklySnapshot>;
   
   // Decision Gates
   getDecisionGatesByInitiative(initiativeId: string): Promise<DecisionGate[]>;
   getDecisionGatesByEvaluation(evaluationId: string): Promise<DecisionGate[]>;
-  createDecisionGate(gate: InsertDecisionGate): Promise<DecisionGate>;
-  updateDecisionGate(id: string, gate: Partial<InsertDecisionGate>): Promise<DecisionGate | undefined>;
-  deleteDecisionGate(id: string): Promise<boolean>;
+  createDecisionGate(data: InsertDecisionGate): Promise<DecisionGate>;
+  updateDecisionGate(id: string, data: Partial<InsertDecisionGate>): Promise<DecisionGate | undefined>;
   
   // Assumptions
   getAssumptionsByPortfolio(portfolioId: string): Promise<Assumption[]>;
   getAssumptionsByInitiative(initiativeId: string): Promise<Assumption[]>;
   getAssumptionsByEvaluation(evaluationId: string): Promise<Assumption[]>;
-  createAssumption(assumption: InsertAssumption): Promise<Assumption>;
-  updateAssumption(id: string, assumption: Partial<InsertAssumption>): Promise<Assumption | undefined>;
-  deleteAssumption(id: string): Promise<boolean>;
+  createAssumption(data: InsertAssumption): Promise<Assumption>;
+  updateAssumption(id: string, data: Partial<InsertAssumption>): Promise<Assumption | undefined>;
   
   // Change Logs
   getChangeLogsByEntity(entityType: string, entityId: string): Promise<ChangeLog[]>;
-  createChangeLog(log: InsertChangeLog): Promise<ChangeLog>;
-  
-  // Dashboard Stats
-  getDashboardStats(): Promise<{
-    decisionsDueSoon: number;
-    topRisksCount: number;
-    redInitiatives: number;
-    activeEvaluations: number;
-  }>;
+  createChangeLog(data: InsertChangeLog): Promise<ChangeLog>;
 }
 
-export class DatabaseStorage implements IStorage {
+class DatabaseStorage implements IStorage {
   // Profiles
   async getProfile(id: string): Promise<Profile | undefined> {
-    const [profile] = await db.select().from(profiles).where(eq(profiles.id, id));
-    return profile;
+    const [result] = await db.select().from(profiles).where(eq(profiles.id, id));
+    return result;
   }
 
   async getProfileByEmail(email: string): Promise<Profile | undefined> {
-    const [profile] = await db.select().from(profiles).where(eq(profiles.email, email));
-    return profile;
-  }
-
-  async createProfile(profile: InsertProfile): Promise<Profile> {
-    const [created] = await db.insert(profiles).values(profile).returning();
-    return created;
-  }
-
-  async updateProfile(id: string, profile: Partial<InsertProfile>): Promise<Profile | undefined> {
-    const [updated] = await db.update(profiles).set({ ...profile, updatedAt: new Date() }).where(eq(profiles.id, id)).returning();
-    return updated;
+    const [result] = await db.select().from(profiles).where(eq(profiles.email, email));
+    return result;
   }
 
   async getAllProfiles(): Promise<Profile[]> {
     return db.select().from(profiles).orderBy(asc(profiles.fullName));
   }
 
+  async createProfile(data: InsertProfile): Promise<Profile> {
+    const [result] = await db.insert(profiles).values(data).returning();
+    return result;
+  }
+
+  async updateProfile(id: string, data: Partial<InsertProfile>): Promise<Profile | undefined> {
+    const [result] = await db.update(profiles).set({ ...data, updatedAt: new Date() }).where(eq(profiles.id, id)).returning();
+    return result;
+  }
+
   // User Preferences
   async getUserPreferences(userId: string): Promise<UserPreferences | undefined> {
-    const [prefs] = await db.select().from(userPreferences).where(eq(userPreferences.userId, userId));
-    return prefs;
+    const [result] = await db.select().from(userPreferences).where(eq(userPreferences.userId, userId));
+    return result;
   }
 
-  async createUserPreferences(prefs: InsertUserPreferences): Promise<UserPreferences> {
-    const [created] = await db.insert(userPreferences).values(prefs).returning();
-    return created;
+  async createUserPreferences(data: InsertUserPreferences): Promise<UserPreferences> {
+    const [result] = await db.insert(userPreferences).values(data).returning();
+    return result;
   }
 
-  async updateUserPreferences(userId: string, prefs: Partial<InsertUserPreferences>): Promise<UserPreferences | undefined> {
-    const [updated] = await db.update(userPreferences).set({ ...prefs, updatedAt: new Date() }).where(eq(userPreferences.userId, userId)).returning();
-    return updated;
+  async updateUserPreferences(userId: string, data: Partial<InsertUserPreferences>): Promise<UserPreferences | undefined> {
+    const [result] = await db.update(userPreferences).set({ ...data, updatedAt: new Date() }).where(eq(userPreferences.userId, userId)).returning();
+    return result;
+  }
+
+  // Dashboard
+  async getDashboardStats() {
+    const now = new Date();
+    const twoWeeksFromNow = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
+    
+    const [decisionsResult] = await db.select({ count: sql<number>`count(*)` }).from(decisions)
+      .where(and(eq(decisions.status, "PENDING"), lte(decisions.dueDate, twoWeeksFromNow)));
+    
+    const [risksResult] = await db.select({ count: sql<number>`count(*)` }).from(risks)
+      .where(gte(sql`${risks.likelihood} * ${risks.impact}`, 9));
+    
+    const [redResult] = await db.select({ count: sql<number>`count(*)` }).from(initiatives)
+      .where(eq(initiatives.rag, "RED"));
+    
+    const [evalResult] = await db.select({ count: sql<number>`count(*)` }).from(evaluations)
+      .where(or(eq(evaluations.status, "IN_PROGRESS"), eq(evaluations.status, "SCORING")));
+
+    return {
+      decisionsDueSoon: Number(decisionsResult?.count || 0),
+      topRisksCount: Number(risksResult?.count || 0),
+      redInitiatives: Number(redResult?.count || 0),
+      activeEvaluations: Number(evalResult?.count || 0),
+    };
+  }
+
+  async getDecisionsDueSoon(days: number): Promise<Decision[]> {
+    const now = new Date();
+    const futureDate = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+    return db.select().from(decisions)
+      .where(and(eq(decisions.status, "PENDING"), lte(decisions.dueDate, futureDate)))
+      .orderBy(asc(decisions.dueDate));
+  }
+
+  async getTopRisks(limit: number): Promise<Risk[]> {
+    return db.select().from(risks)
+      .orderBy(desc(sql`${risks.likelihood} * ${risks.impact}`))
+      .limit(limit);
   }
 
   // Portfolios
   async getPortfolio(id: string): Promise<Portfolio | undefined> {
-    const [portfolio] = await db.select().from(portfolios).where(eq(portfolios.id, id));
-    return portfolio;
+    const [result] = await db.select().from(portfolios).where(eq(portfolios.id, id));
+    return result;
   }
 
   async getAllPortfolios(): Promise<Portfolio[]> {
-    return db.select().from(portfolios).orderBy(desc(portfolios.createdAt));
+    return db.select().from(portfolios).orderBy(desc(portfolios.updatedAt));
   }
 
-  async createPortfolio(portfolio: InsertPortfolio): Promise<Portfolio> {
-    const [created] = await db.insert(portfolios).values(portfolio).returning();
-    return created;
+  async createPortfolio(data: InsertPortfolio): Promise<Portfolio> {
+    const [result] = await db.insert(portfolios).values(data).returning();
+    return result;
   }
 
-  async updatePortfolio(id: string, portfolio: Partial<InsertPortfolio>): Promise<Portfolio | undefined> {
-    const [updated] = await db.update(portfolios).set({ ...portfolio, updatedAt: new Date() }).where(eq(portfolios.id, id)).returning();
-    return updated;
+  async updatePortfolio(id: string, data: Partial<InsertPortfolio>): Promise<Portfolio | undefined> {
+    const [result] = await db.update(portfolios).set({ ...data, updatedAt: new Date() }).where(eq(portfolios.id, id)).returning();
+    return result;
   }
 
-  async deletePortfolio(id: string): Promise<boolean> {
-    const result = await db.delete(portfolios).where(eq(portfolios.id, id));
-    return true;
+  async deletePortfolio(id: string): Promise<void> {
+    await db.delete(portfolios).where(eq(portfolios.id, id));
   }
 
   // Stakeholders
@@ -237,75 +247,48 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(stakeholders).where(eq(stakeholders.portfolioId, portfolioId));
   }
 
-  async createStakeholder(stakeholder: InsertStakeholder): Promise<Stakeholder> {
-    const [created] = await db.insert(stakeholders).values(stakeholder).returning();
-    return created;
-  }
-
-  async updateStakeholder(id: string, stakeholder: Partial<InsertStakeholder>): Promise<Stakeholder | undefined> {
-    const [updated] = await db.update(stakeholders).set({ ...stakeholder, updatedAt: new Date() }).where(eq(stakeholders.id, id)).returning();
-    return updated;
-  }
-
-  async deleteStakeholder(id: string): Promise<boolean> {
-    await db.delete(stakeholders).where(eq(stakeholders.id, id));
-    return true;
+  async createStakeholder(data: InsertStakeholder): Promise<Stakeholder> {
+    const [result] = await db.insert(stakeholders).values(data).returning();
+    return result;
   }
 
   // Initiatives
   async getInitiative(id: string): Promise<Initiative | undefined> {
-    const [initiative] = await db.select().from(initiatives).where(eq(initiatives.id, id));
-    return initiative;
+    const [result] = await db.select().from(initiatives).where(eq(initiatives.id, id));
+    return result;
+  }
+
+  async getAllInitiatives(): Promise<Initiative[]> {
+    return db.select().from(initiatives).orderBy(asc(initiatives.priority), desc(initiatives.updatedAt));
   }
 
   async getInitiativesByPortfolio(portfolioId: string): Promise<Initiative[]> {
     return db.select().from(initiatives).where(eq(initiatives.portfolioId, portfolioId)).orderBy(asc(initiatives.priority));
   }
 
-  async getAllInitiatives(): Promise<Initiative[]> {
-    return db.select().from(initiatives).orderBy(asc(initiatives.priority));
+  async createInitiative(data: InsertInitiative & { code: string }): Promise<Initiative> {
+    const [result] = await db.insert(initiatives).values(data).returning();
+    return result;
   }
 
-  async createInitiative(initiative: InsertInitiative): Promise<Initiative> {
-    const [created] = await db.insert(initiatives).values(initiative).returning();
-    return created;
+  async updateInitiative(id: string, data: Partial<InsertInitiative>): Promise<Initiative | undefined> {
+    const [result] = await db.update(initiatives).set({ ...data, updatedAt: new Date() }).where(eq(initiatives.id, id)).returning();
+    return result;
   }
 
-  async updateInitiative(id: string, initiative: Partial<InsertInitiative>): Promise<Initiative | undefined> {
-    const [updated] = await db.update(initiatives).set({ ...initiative, updatedAt: new Date() }).where(eq(initiatives.id, id)).returning();
-    return updated;
-  }
-
-  async deleteInitiative(id: string): Promise<boolean> {
+  async deleteInitiative(id: string): Promise<void> {
     await db.delete(initiatives).where(eq(initiatives.id, id));
-    return true;
   }
 
   async getNextInitiativeCode(): Promise<string> {
-    const [result] = await db.select({ count: count() }).from(initiatives);
-    const num = (result?.count || 0) + 1;
-    return `INI-${String(num).padStart(3, '0')}`;
-  }
-
-  // Initiative Dependencies
-  async getInitiativeDependencies(initiativeId: string): Promise<InitiativeDependency[]> {
-    return db.select().from(initiativeDependencies).where(eq(initiativeDependencies.initiativeId, initiativeId));
-  }
-
-  async createInitiativeDependency(dep: InsertInitiativeDependency): Promise<InitiativeDependency> {
-    const [created] = await db.insert(initiativeDependencies).values(dep).returning();
-    return created;
-  }
-
-  async deleteInitiativeDependency(id: string): Promise<boolean> {
-    await db.delete(initiativeDependencies).where(eq(initiativeDependencies.id, id));
-    return true;
+    const [result] = await db.select({ count: sql<number>`count(*)` }).from(initiatives);
+    const num = Number(result?.count || 0) + 1;
+    return `INI-${String(num).padStart(3, "0")}`;
   }
 
   // Risks
-  async getRisk(id: string): Promise<Risk | undefined> {
-    const [risk] = await db.select().from(risks).where(eq(risks.id, id));
-    return risk;
+  async getAllRisks(): Promise<Risk[]> {
+    return db.select().from(risks).orderBy(desc(sql`${risks.likelihood} * ${risks.impact}`));
   }
 
   async getRisksByPortfolio(portfolioId: string): Promise<Risk[]> {
@@ -316,41 +299,29 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(risks).where(eq(risks.initiativeId, initiativeId));
   }
 
-  async getAllRisks(): Promise<Risk[]> {
-    return db.select().from(risks).orderBy(desc(sql`${risks.likelihood} * ${risks.impact}`));
+  async createRisk(data: InsertRisk & { code: string }): Promise<Risk> {
+    const [result] = await db.insert(risks).values(data).returning();
+    return result;
   }
 
-  async getTopRisks(limit: number): Promise<Risk[]> {
-    return db.select().from(risks)
-      .orderBy(desc(sql`${risks.likelihood} * ${risks.impact}`))
-      .limit(limit);
+  async updateRisk(id: string, data: Partial<InsertRisk>): Promise<Risk | undefined> {
+    const [result] = await db.update(risks).set({ ...data, updatedAt: new Date() }).where(eq(risks.id, id)).returning();
+    return result;
   }
 
-  async createRisk(risk: InsertRisk): Promise<Risk> {
-    const [created] = await db.insert(risks).values(risk).returning();
-    return created;
-  }
-
-  async updateRisk(id: string, risk: Partial<InsertRisk>): Promise<Risk | undefined> {
-    const [updated] = await db.update(risks).set({ ...risk, updatedAt: new Date() }).where(eq(risks.id, id)).returning();
-    return updated;
-  }
-
-  async deleteRisk(id: string): Promise<boolean> {
+  async deleteRisk(id: string): Promise<void> {
     await db.delete(risks).where(eq(risks.id, id));
-    return true;
   }
 
   async getNextRiskCode(): Promise<string> {
-    const [result] = await db.select({ count: count() }).from(risks);
-    const num = (result?.count || 0) + 1;
-    return `RSK-${String(num).padStart(3, '0')}`;
+    const [result] = await db.select({ count: sql<number>`count(*)` }).from(risks);
+    const num = Number(result?.count || 0) + 1;
+    return `RSK-${String(num).padStart(3, "0")}`;
   }
 
   // Decisions
-  async getDecision(id: string): Promise<Decision | undefined> {
-    const [decision] = await db.select().from(decisions).where(eq(decisions.id, id));
-    return decision;
+  async getAllDecisions(): Promise<Decision[]> {
+    return db.select().from(decisions).orderBy(asc(decisions.dueDate));
   }
 
   async getDecisionsByPortfolio(portfolioId: string): Promise<Decision[]> {
@@ -361,41 +332,24 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(decisions).where(eq(decisions.initiativeId, initiativeId));
   }
 
-  async getAllDecisions(): Promise<Decision[]> {
-    return db.select().from(decisions).orderBy(asc(decisions.dueDate));
+  async createDecision(data: InsertDecision & { code: string }): Promise<Decision> {
+    const [result] = await db.insert(decisions).values(data).returning();
+    return result;
   }
 
-  async getDecisionsDueSoon(days: number): Promise<Decision[]> {
-    const now = new Date();
-    const futureDate = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
-    return db.select().from(decisions)
-      .where(and(
-        eq(decisions.status, "PENDING"),
-        gte(decisions.dueDate, now),
-        lte(decisions.dueDate, futureDate)
-      ))
-      .orderBy(asc(decisions.dueDate));
+  async updateDecision(id: string, data: Partial<InsertDecision>): Promise<Decision | undefined> {
+    const [result] = await db.update(decisions).set({ ...data, updatedAt: new Date() }).where(eq(decisions.id, id)).returning();
+    return result;
   }
 
-  async createDecision(decision: InsertDecision): Promise<Decision> {
-    const [created] = await db.insert(decisions).values(decision).returning();
-    return created;
-  }
-
-  async updateDecision(id: string, decision: Partial<InsertDecision>): Promise<Decision | undefined> {
-    const [updated] = await db.update(decisions).set({ ...decision, updatedAt: new Date() }).where(eq(decisions.id, id)).returning();
-    return updated;
-  }
-
-  async deleteDecision(id: string): Promise<boolean> {
+  async deleteDecision(id: string): Promise<void> {
     await db.delete(decisions).where(eq(decisions.id, id));
-    return true;
   }
 
   async getNextDecisionCode(): Promise<string> {
-    const [result] = await db.select({ count: count() }).from(decisions);
-    const num = (result?.count || 0) + 1;
-    return `DEC-${String(num).padStart(3, '0')}`;
+    const [result] = await db.select({ count: sql<number>`count(*)` }).from(decisions);
+    const num = Number(result?.count || 0) + 1;
+    return `DEC-${String(num).padStart(3, "0")}`;
   }
 
   // Milestones
@@ -403,25 +357,33 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(milestones).where(eq(milestones.initiativeId, initiativeId)).orderBy(asc(milestones.dueDate));
   }
 
-  async createMilestone(milestone: InsertMilestone): Promise<Milestone> {
-    const [created] = await db.insert(milestones).values(milestone).returning();
-    return created;
+  async createMilestone(data: InsertMilestone): Promise<Milestone> {
+    const [result] = await db.insert(milestones).values(data).returning();
+    return result;
   }
 
-  async updateMilestone(id: string, milestone: Partial<InsertMilestone>): Promise<Milestone | undefined> {
-    const [updated] = await db.update(milestones).set({ ...milestone, updatedAt: new Date() }).where(eq(milestones.id, id)).returning();
-    return updated;
+  async updateMilestone(id: string, data: Partial<InsertMilestone>): Promise<Milestone | undefined> {
+    const [result] = await db.update(milestones).set({ ...data, updatedAt: new Date() }).where(eq(milestones.id, id)).returning();
+    return result;
   }
 
-  async deleteMilestone(id: string): Promise<boolean> {
+  async deleteMilestone(id: string): Promise<void> {
     await db.delete(milestones).where(eq(milestones.id, id));
-    return true;
   }
 
   // Evaluations
   async getEvaluation(id: string): Promise<Evaluation | undefined> {
-    const [evaluation] = await db.select().from(evaluations).where(eq(evaluations.id, id));
-    return evaluation;
+    const [result] = await db.select().from(evaluations).where(eq(evaluations.id, id));
+    return result;
+  }
+
+  async getAllEvaluations(): Promise<Evaluation[]> {
+    return db.select().from(evaluations).orderBy(desc(evaluations.updatedAt));
+  }
+
+  async getActiveEvaluations(): Promise<Evaluation[]> {
+    return db.select().from(evaluations)
+      .where(or(eq(evaluations.status, "IN_PROGRESS"), eq(evaluations.status, "SCORING")));
   }
 
   async getEvaluationsByPortfolio(portfolioId: string): Promise<Evaluation[]> {
@@ -432,32 +394,18 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(evaluations).where(eq(evaluations.initiativeId, initiativeId));
   }
 
-  async getAllEvaluations(): Promise<Evaluation[]> {
-    return db.select().from(evaluations).orderBy(desc(evaluations.createdAt));
+  async createEvaluation(data: InsertEvaluation): Promise<Evaluation> {
+    const [result] = await db.insert(evaluations).values(data).returning();
+    return result;
   }
 
-  async getActiveEvaluations(): Promise<Evaluation[]> {
-    return db.select().from(evaluations)
-      .where(or(
-        eq(evaluations.status, "IN_PROGRESS"),
-        eq(evaluations.status, "SCORING")
-      ))
-      .orderBy(desc(evaluations.createdAt));
+  async updateEvaluation(id: string, data: Partial<InsertEvaluation>): Promise<Evaluation | undefined> {
+    const [result] = await db.update(evaluations).set({ ...data, updatedAt: new Date() }).where(eq(evaluations.id, id)).returning();
+    return result;
   }
 
-  async createEvaluation(evaluation: InsertEvaluation): Promise<Evaluation> {
-    const [created] = await db.insert(evaluations).values(evaluation).returning();
-    return created;
-  }
-
-  async updateEvaluation(id: string, evaluation: Partial<InsertEvaluation>): Promise<Evaluation | undefined> {
-    const [updated] = await db.update(evaluations).set({ ...evaluation, updatedAt: new Date() }).where(eq(evaluations.id, id)).returning();
-    return updated;
-  }
-
-  async deleteEvaluation(id: string): Promise<boolean> {
+  async deleteEvaluation(id: string): Promise<void> {
     await db.delete(evaluations).where(eq(evaluations.id, id));
-    return true;
   }
 
   // Evaluation Candidates
@@ -465,44 +413,32 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(evaluationCandidates).where(eq(evaluationCandidates.evaluationId, evaluationId));
   }
 
-  async createCandidate(candidate: InsertEvaluationCandidate): Promise<EvaluationCandidate> {
-    const [created] = await db.insert(evaluationCandidates).values(candidate).returning();
-    return created;
+  async createCandidate(data: InsertEvaluationCandidate): Promise<EvaluationCandidate> {
+    const [result] = await db.insert(evaluationCandidates).values(data).returning();
+    return result;
   }
 
-  async updateCandidate(id: string, candidate: Partial<InsertEvaluationCandidate>): Promise<EvaluationCandidate | undefined> {
-    const [updated] = await db.update(evaluationCandidates).set({ ...candidate, updatedAt: new Date() }).where(eq(evaluationCandidates.id, id)).returning();
-    return updated;
-  }
-
-  async deleteCandidate(id: string): Promise<boolean> {
+  async deleteCandidate(id: string): Promise<void> {
     await db.delete(evaluationCandidates).where(eq(evaluationCandidates.id, id));
-    return true;
   }
 
   // Criteria Templates
   async getCriteriaTemplate(id: string): Promise<CriteriaTemplate | undefined> {
-    const [template] = await db.select().from(criteriaTemplates).where(eq(criteriaTemplates.id, id));
-    return template;
+    const [result] = await db.select().from(criteriaTemplates).where(eq(criteriaTemplates.id, id));
+    return result;
   }
 
   async getAllCriteriaTemplates(): Promise<CriteriaTemplate[]> {
     return db.select().from(criteriaTemplates).orderBy(asc(criteriaTemplates.name));
   }
 
-  async createCriteriaTemplate(template: InsertCriteriaTemplate): Promise<CriteriaTemplate> {
-    const [created] = await db.insert(criteriaTemplates).values(template).returning();
-    return created;
+  async createCriteriaTemplate(data: InsertCriteriaTemplate): Promise<CriteriaTemplate> {
+    const [result] = await db.insert(criteriaTemplates).values(data).returning();
+    return result;
   }
 
-  async updateCriteriaTemplate(id: string, template: Partial<InsertCriteriaTemplate>): Promise<CriteriaTemplate | undefined> {
-    const [updated] = await db.update(criteriaTemplates).set({ ...template, updatedAt: new Date() }).where(eq(criteriaTemplates.id, id)).returning();
-    return updated;
-  }
-
-  async deleteCriteriaTemplate(id: string): Promise<boolean> {
+  async deleteCriteriaTemplate(id: string): Promise<void> {
     await db.delete(criteriaTemplates).where(eq(criteriaTemplates.id, id));
-    return true;
   }
 
   // Criteria
@@ -514,19 +450,18 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(criteria).where(eq(criteria.evaluationId, evaluationId)).orderBy(asc(criteria.sortOrder));
   }
 
-  async createCriteria(crit: InsertCriteria): Promise<Criteria> {
-    const [created] = await db.insert(criteria).values(crit).returning();
-    return created;
+  async createCriteria(data: InsertCriteria): Promise<Criteria> {
+    const [result] = await db.insert(criteria).values(data).returning();
+    return result;
   }
 
-  async updateCriteria(id: string, crit: Partial<InsertCriteria>): Promise<Criteria | undefined> {
-    const [updated] = await db.update(criteria).set({ ...crit, updatedAt: new Date() }).where(eq(criteria.id, id)).returning();
-    return updated;
+  async updateCriteria(id: string, data: Partial<InsertCriteria>): Promise<Criteria | undefined> {
+    const [result] = await db.update(criteria).set({ ...data, updatedAt: new Date() }).where(eq(criteria.id, id)).returning();
+    return result;
   }
 
-  async deleteCriteria(id: string): Promise<boolean> {
+  async deleteCriteria(id: string): Promise<void> {
     await db.delete(criteria).where(eq(criteria.id, id));
-    return true;
   }
 
   // Reviewers
@@ -534,72 +469,50 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(reviewers).where(eq(reviewers.evaluationId, evaluationId));
   }
 
-  async createReviewer(reviewer: InsertReviewer): Promise<Reviewer> {
-    const [created] = await db.insert(reviewers).values(reviewer).returning();
-    return created;
+  async createReviewer(data: InsertReviewer): Promise<Reviewer> {
+    const [result] = await db.insert(reviewers).values(data).returning();
+    return result;
   }
 
-  async deleteReviewer(id: string): Promise<boolean> {
+  async deleteReviewer(id: string): Promise<void> {
     await db.delete(reviewers).where(eq(reviewers.id, id));
-    return true;
   }
 
   // Scores
-  async getScoresByCandidate(candidateId: string): Promise<Score[]> {
-    return db.select().from(scores).where(eq(scores.candidateId, candidateId));
-  }
-
-  async getScoresByReviewer(reviewerId: string): Promise<Score[]> {
-    return db.select().from(scores).where(eq(scores.reviewerId, reviewerId));
-  }
-
   async getScoresByEvaluation(evaluationId: string): Promise<Score[]> {
-    const candidatesList = await this.getCandidatesByEvaluation(evaluationId);
-    const candidateIds = candidatesList.map(c => c.id);
+    const candidateIds = await db.select({ id: evaluationCandidates.id })
+      .from(evaluationCandidates).where(eq(evaluationCandidates.evaluationId, evaluationId));
+    
     if (candidateIds.length === 0) return [];
     
-    const allScores: Score[] = [];
-    for (const candidateId of candidateIds) {
-      const candidateScores = await db.select().from(scores).where(eq(scores.candidateId, candidateId));
-      allScores.push(...candidateScores);
-    }
-    return allScores;
+    return db.select().from(scores)
+      .where(inArray(scores.candidateId, candidateIds.map(c => c.id)));
   }
 
-  async createScore(score: InsertScore): Promise<Score> {
-    const [created] = await db.insert(scores).values(score).returning();
-    return created;
-  }
-
-  async updateScore(id: string, score: Partial<InsertScore>): Promise<Score | undefined> {
-    const [updated] = await db.update(scores).set({ ...score, updatedAt: new Date() }).where(eq(scores.id, id)).returning();
-    return updated;
-  }
-
-  async upsertScore(score: InsertScore): Promise<Score> {
-    const existing = await db.select().from(scores).where(
-      and(
-        eq(scores.candidateId, score.candidateId),
-        eq(scores.criteriaId, score.criteriaId),
-        eq(scores.reviewerId, score.reviewerId)
-      )
-    );
+  async upsertScore(data: InsertScore): Promise<Score> {
+    const existing = await db.select().from(scores)
+      .where(and(
+        eq(scores.candidateId, data.candidateId),
+        eq(scores.criteriaId, data.criteriaId),
+        eq(scores.reviewerId, data.reviewerId)
+      ));
     
     if (existing.length > 0) {
-      const [updated] = await db.update(scores)
-        .set({ score: score.score, rationale: score.rationale, evidenceLink: score.evidenceLink, updatedAt: new Date() })
+      const [result] = await db.update(scores)
+        .set({ ...data, updatedAt: new Date() })
         .where(eq(scores.id, existing[0].id))
         .returning();
-      return updated;
+      return result;
     }
     
-    return this.createScore(score);
+    const [result] = await db.insert(scores).values(data).returning();
+    return result;
   }
 
   // Weekly Snapshots
   async getWeeklySnapshot(id: string): Promise<WeeklySnapshot | undefined> {
-    const [snapshot] = await db.select().from(weeklySnapshots).where(eq(weeklySnapshots.id, id));
-    return snapshot;
+    const [result] = await db.select().from(weeklySnapshots).where(eq(weeklySnapshots.id, id));
+    return result;
   }
 
   async getSnapshotsByPortfolio(portfolioId: string): Promise<WeeklySnapshot[]> {
@@ -608,21 +521,9 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(weeklySnapshots.weekStart));
   }
 
-  async createWeeklySnapshot(snapshot: InsertWeeklySnapshot): Promise<WeeklySnapshot> {
-    const [created] = await db.insert(weeklySnapshots).values(snapshot).returning();
-    return created;
-  }
-
-  // Exports
-  async getExportsByEntity(entityType: string, entityId: string): Promise<Export[]> {
-    return db.select().from(exports)
-      .where(and(eq(exports.entityType, entityType), eq(exports.entityId, entityId)))
-      .orderBy(desc(exports.createdAt));
-  }
-
-  async createExport(exp: InsertExport): Promise<Export> {
-    const [created] = await db.insert(exports).values(exp).returning();
-    return created;
+  async createWeeklySnapshot(data: InsertWeeklySnapshot): Promise<WeeklySnapshot> {
+    const [result] = await db.insert(weeklySnapshots).values(data).returning();
+    return result;
   }
 
   // Decision Gates
@@ -634,19 +535,14 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(decisionGates).where(eq(decisionGates.evaluationId, evaluationId));
   }
 
-  async createDecisionGate(gate: InsertDecisionGate): Promise<DecisionGate> {
-    const [created] = await db.insert(decisionGates).values(gate).returning();
-    return created;
+  async createDecisionGate(data: InsertDecisionGate): Promise<DecisionGate> {
+    const [result] = await db.insert(decisionGates).values(data).returning();
+    return result;
   }
 
-  async updateDecisionGate(id: string, gate: Partial<InsertDecisionGate>): Promise<DecisionGate | undefined> {
-    const [updated] = await db.update(decisionGates).set({ ...gate, updatedAt: new Date() }).where(eq(decisionGates.id, id)).returning();
-    return updated;
-  }
-
-  async deleteDecisionGate(id: string): Promise<boolean> {
-    await db.delete(decisionGates).where(eq(decisionGates.id, id));
-    return true;
+  async updateDecisionGate(id: string, data: Partial<InsertDecisionGate>): Promise<DecisionGate | undefined> {
+    const [result] = await db.update(decisionGates).set({ ...data, updatedAt: new Date() }).where(eq(decisionGates.id, id)).returning();
+    return result;
   }
 
   // Assumptions
@@ -662,19 +558,14 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(assumptions).where(eq(assumptions.evaluationId, evaluationId));
   }
 
-  async createAssumption(assumption: InsertAssumption): Promise<Assumption> {
-    const [created] = await db.insert(assumptions).values(assumption).returning();
-    return created;
+  async createAssumption(data: InsertAssumption): Promise<Assumption> {
+    const [result] = await db.insert(assumptions).values(data).returning();
+    return result;
   }
 
-  async updateAssumption(id: string, assumption: Partial<InsertAssumption>): Promise<Assumption | undefined> {
-    const [updated] = await db.update(assumptions).set({ ...assumption, updatedAt: new Date() }).where(eq(assumptions.id, id)).returning();
-    return updated;
-  }
-
-  async deleteAssumption(id: string): Promise<boolean> {
-    await db.delete(assumptions).where(eq(assumptions.id, id));
-    return true;
+  async updateAssumption(id: string, data: Partial<InsertAssumption>): Promise<Assumption | undefined> {
+    const [result] = await db.update(assumptions).set({ ...data, updatedAt: new Date() }).where(eq(assumptions.id, id)).returning();
+    return result;
   }
 
   // Change Logs
@@ -684,46 +575,9 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(changeLogs.createdAt));
   }
 
-  async createChangeLog(log: InsertChangeLog): Promise<ChangeLog> {
-    const [created] = await db.insert(changeLogs).values(log).returning();
-    return created;
-  }
-
-  // Dashboard Stats
-  async getDashboardStats(): Promise<{
-    decisionsDueSoon: number;
-    topRisksCount: number;
-    redInitiatives: number;
-    activeEvaluations: number;
-  }> {
-    const now = new Date();
-    const in14Days = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
-
-    const [decisionsDue] = await db.select({ count: count() }).from(decisions)
-      .where(and(
-        eq(decisions.status, "PENDING"),
-        gte(decisions.dueDate, now),
-        lte(decisions.dueDate, in14Days)
-      ));
-
-    const [topRisks] = await db.select({ count: count() }).from(risks)
-      .where(gte(sql`${risks.likelihood} * ${risks.impact}`, 9));
-
-    const [redInit] = await db.select({ count: count() }).from(initiatives)
-      .where(eq(initiatives.rag, "RED"));
-
-    const [activeEvals] = await db.select({ count: count() }).from(evaluations)
-      .where(or(
-        eq(evaluations.status, "IN_PROGRESS"),
-        eq(evaluations.status, "SCORING")
-      ));
-
-    return {
-      decisionsDueSoon: decisionsDue?.count || 0,
-      topRisksCount: topRisks?.count || 0,
-      redInitiatives: redInit?.count || 0,
-      activeEvaluations: activeEvals?.count || 0,
-    };
+  async createChangeLog(data: InsertChangeLog): Promise<ChangeLog> {
+    const [result] = await db.insert(changeLogs).values(data).returning();
+    return result;
   }
 }
 

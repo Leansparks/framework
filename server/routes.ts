@@ -2,6 +2,7 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { pushSchema } from "./pushSchema";
+import { seedSuperAdmin } from "./seed";
 import session from "express-session";
 import { 
   insertProfileSchema, insertPortfolioSchema, insertInitiativeSchema,
@@ -64,6 +65,8 @@ export async function registerRoutes(
   try {
     await pushSchema();
     console.log("Database schema initialized");
+    await seedSuperAdmin();
+    console.log("Super admin seeded");
   } catch (error) {
     console.error("Failed to initialize database schema:", error);
   }
