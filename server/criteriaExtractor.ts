@@ -3,9 +3,10 @@ import mammoth from "mammoth";
 import ExcelJS from "exceljs";
 import { createRequire } from "module";
 
-// pdf-parse is a CommonJS module
+// pdf-parse is a CommonJS module - need to handle both default and named exports
 const require = createRequire(import.meta.url);
-const pdfParse = require("pdf-parse");
+const pdfParseModule = require("pdf-parse");
+const pdfParse = pdfParseModule.default || pdfParseModule;
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
