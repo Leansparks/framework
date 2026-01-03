@@ -3,7 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation, useParams, Link } from "wouter";
 import { 
   ArrowLeft, Plus, FolderKanban, AlertTriangle, Clock, 
-  CheckCircle, FileText, History, Users, Edit, Trash2
+  CheckCircle, FileText, History, Users, Edit, Trash2, Download, Loader2
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -97,6 +97,49 @@ export default function PortfolioDetailPage() {
       return res.json();
     },
   });
+
+  const { data: openaiStatus } = useQuery<{ configured: boolean }>({
+    queryKey: ["/api/check-openai-key"],
+  });
+
+  const [isGenerating, setIsGenerating] = useState(false);
+
+  const handleGenerateDocuments = async () => {
+    if (!id) return;
+    
+    setIsGenerating(true);
+    try {
+      const response = await fetch(`/api/portfolios/${id}/generate-documents`, {
+        method: "POST",
+        credentials: "include",
+      });
+      
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.error || "Failed to generate documents");
+      }
+      
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${portfolio?.name?.replace(/[^a-zA-Z0-9-_\s]/g, "").replace(/\s+/g, "_") || "Portfolio"}_Phase0_Deliverables.zip`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      
+      toast({ title: "Documents generated successfully", description: "Your Phase 0 deliverables have been downloaded." });
+    } catch (error) {
+      toast({ 
+        variant: "destructive", 
+        title: "Failed to generate documents", 
+        description: error instanceof Error ? error.message : "Please try again later" 
+      });
+    } finally {
+      setIsGenerating(false);
+    }
+  };
 
   const form = useForm<InitiativeForm>({
     resolver: zodResolver(initiativeSchema),
@@ -207,7 +250,32 @@ export default function PortfolioDetailPage() {
             {portfolio.timeframe && <span>Timeframe: {portfolio.timeframe}</span>}
           </div>
         </div>
+        {isAdmin && (
+          <Button 
+            onClick={handleGenerateDocuments} 
+            disabled={isGenerating || !openaiStatus?.configured}
+            data-testid="button-generate-documents"
+          >
+            {isGenerating ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <Download className="mr-2 h-4 w-4" />
+            )}
+            {isGenerating ? "Generating..." : "Generate Phase 0 Docs"}
+          </Button>
+        )}
       </div>
+      
+      {isAdmin && !openaiStatus?.configured && (
+        <Card className="border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950">
+          <CardContent className="flex items-center gap-3 py-4">
+            <AlertTriangle className="h-5 w-5 text-amber-600" />
+            <p className="text-sm text-amber-800 dark:text-amber-200">
+              OpenAI API key not configured. Add your OPENAI_API_KEY in the Secrets tab to enable AI-powered document generation.
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid gap-4 md:grid-cols-4">
         <MetricCard label="Initiatives" value={initiatives?.length || 0} color={redInitiatives > 0 ? "red" : "default"} />

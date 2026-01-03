@@ -916,5 +916,68 @@ export async function registerRoutes(
     }
   });
 
+  // Document Generation routes
+  app.post("/api/portfolios/:portfolioId/generate-documents", requireAdmin, async (req, res) => {
+    try {
+      const { portfolioId } = req.params;
+      
+      if (!process.env.OPENAI_API_KEY) {
+        return res.status(400).json({ 
+          error: "OpenAI API key not configured. Please add your OPENAI_API_KEY in the Secrets tab." 
+        });
+      }
+      
+      const portfolio = await storage.getPortfolio(portfolioId);
+      if (!portfolio) {
+        return res.status(404).json({ error: "Portfolio not found" });
+      }
+      
+      const [initiatives, stakeholdersData, risksData, decisionsData, assumptionsData] = await Promise.all([
+        storage.getInitiativesByPortfolio(portfolioId),
+        storage.getStakeholdersByPortfolio(portfolioId),
+        storage.getRisksByPortfolio(portfolioId),
+        storage.getDecisionsByPortfolio(portfolioId),
+        storage.getAssumptionsByPortfolio(portfolioId),
+      ]);
+      
+      const milestonesPromises = initiatives.map(init => storage.getMilestonesByInitiative(init.id));
+      const decisionGatesPromises = initiatives.map(init => storage.getDecisionGatesByInitiative(init.id));
+      
+      const [milestonesArrays, decisionGatesArrays] = await Promise.all([
+        Promise.all(milestonesPromises),
+        Promise.all(decisionGatesPromises),
+      ]);
+      
+      const milestonesData = milestonesArrays.flat();
+      const decisionGatesData = decisionGatesArrays.flat();
+      
+      const { generateAllDocuments } = await import("./documentGenerator");
+      
+      const zipBuffer = await generateAllDocuments({
+        portfolio,
+        initiatives,
+        risks: risksData,
+        stakeholders: stakeholdersData,
+        milestones: milestonesData,
+        decisions: decisionsData,
+        decisionGates: decisionGatesData,
+        assumptions: assumptionsData,
+      });
+      
+      const sanitizedName = portfolio.name.replace(/[^a-zA-Z0-9-_\s]/g, "").replace(/\s+/g, "_");
+      
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("Content-Disposition", `attachment; filename="${sanitizedName}_Phase0_Deliverables.zip"`);
+      res.send(zipBuffer);
+    } catch (error) {
+      console.error("Document generation failed:", error);
+      res.status(500).json({ error: "Failed to generate documents" });
+    }
+  });
+  
+  app.get("/api/check-openai-key", requireAuth, async (req, res) => {
+    res.json({ configured: !!process.env.OPENAI_API_KEY });
+  });
+
   return httpServer;
 }
