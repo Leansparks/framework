@@ -336,7 +336,9 @@ export async function registerRoutes(
   app.post("/api/initiatives", requireAdmin, async (req, res) => {
     try {
       const code = await storage.getNextInitiativeCode();
-      const data = insertInitiativeSchema.parse(req.body);
+      // Parse without requiring code since it's auto-generated
+      const inputSchema = insertInitiativeSchema.omit({ code: true });
+      const data = inputSchema.parse(req.body);
       const initiative = await storage.createInitiative({
         ...data,
         code,
@@ -410,7 +412,8 @@ export async function registerRoutes(
   app.post("/api/risks", requireAdmin, async (req, res) => {
     try {
       const code = await storage.getNextRiskCode();
-      const data = insertRiskSchema.parse(req.body);
+      const inputSchema = insertRiskSchema.omit({ code: true });
+      const data = inputSchema.parse(req.body);
       const risk = await storage.createRisk({
         ...data,
         code,
@@ -460,7 +463,8 @@ export async function registerRoutes(
   app.post("/api/decisions", requireAdmin, async (req, res) => {
     try {
       const code = await storage.getNextDecisionCode();
-      const data = insertDecisionSchema.parse(req.body);
+      const inputSchema = insertDecisionSchema.omit({ code: true });
+      const data = inputSchema.parse(req.body);
       const decision = await storage.createDecision({
         ...data,
         code,
