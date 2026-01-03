@@ -21,7 +21,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useRequireAuth } from "@/lib/auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { format } from "date-fns";
-import type { Evaluation, EvaluationCandidate, Criteria, Reviewer, Score } from "@shared/schema";
+import type { Evaluation, EvaluationCandidate, Criteria, Reviewer, Score, CriteriaTemplate } from "@shared/schema";
 
 const candidateSchema = z.object({
   vendorName: z.string().min(1, "Vendor name is required"),
@@ -91,6 +91,24 @@ export default function EvaluationDetailPage() {
     queryFn: async () => {
       const res = await fetch(`/api/evaluations/${id}/scores`);
       return res.json();
+    },
+  });
+
+  const { data: templates } = useQuery<CriteriaTemplate[]>({
+    queryKey: ["/api/criteria-templates"],
+  });
+
+  const applyTemplateMutation = useMutation({
+    mutationFn: async (templateId: string) => {
+      const response = await apiRequest("POST", `/api/evaluations/${id}/apply-template`, { templateId });
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/evaluations", id, "criteria"] });
+      toast({ title: "Template applied successfully" });
+    },
+    onError: () => {
+      toast({ variant: "destructive", title: "Failed to apply template" });
     },
   });
 
@@ -290,12 +308,25 @@ export default function EvaluationDetailPage() {
         </TabsContent>
 
         <TabsContent value="criteria" className="space-y-4">
-          <div className="flex justify-between items-center">
+          <div className="flex justify-between items-center flex-wrap gap-2">
             <div>
               <h2 className="text-lg font-semibold">Evaluation Criteria</h2>
               <p className="text-sm text-muted-foreground">Total weight: {totalWeight}</p>
             </div>
             {isAdmin && (
+              <div className="flex items-center gap-2 flex-wrap">
+                {templates && templates.length > 0 && (
+                  <Select onValueChange={(templateId) => applyTemplateMutation.mutate(templateId)}>
+                    <SelectTrigger className="w-[200px]" data-testid="select-template">
+                      <SelectValue placeholder="Apply Template" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {templates.map((t) => (
+                        <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
               <Dialog open={isAddCriteriaOpen} onOpenChange={setIsAddCriteriaOpen}>
                 <DialogTrigger asChild><Button><Plus className="mr-2 h-4 w-4" />Add Criteria</Button></DialogTrigger>
                 <DialogContent>
@@ -321,6 +352,7 @@ export default function EvaluationDetailPage() {
                   </Form>
                 </DialogContent>
               </Dialog>
+              </div>
             )}
           </div>
           <Card><CardContent className="p-0">
@@ -331,7 +363,7 @@ export default function EvaluationDetailPage() {
                 { key: "category", header: "Category", cell: (r) => r.category || "-" },
                 { key: "weight", header: "Weight", cell: (r) => <Badge variant="outline">{r.weight}</Badge> },
               ]}
-              emptyMessage="No criteria defined"
+              emptyMessage="No criteria defined. Use a template or add criteria manually."
             />
           </CardContent></Card>
         </TabsContent>

@@ -728,6 +728,40 @@ export async function registerRoutes(
     res.json({ success: true });
   });
 
+  // Apply criteria template to evaluation
+  app.post("/api/evaluations/:id/apply-template", requireAdmin, async (req, res) => {
+    try {
+      const { templateId } = req.body;
+      const evaluationId = req.params.id;
+      
+      // Get template criteria
+      const templateCriteria = await storage.getCriteriaByTemplate(templateId);
+      
+      if (!templateCriteria || templateCriteria.length === 0) {
+        return res.status(400).json({ error: "Template has no criteria" });
+      }
+      
+      // Create criteria for the evaluation based on template
+      const createdCriteria = [];
+      for (const tc of templateCriteria) {
+        const newCriteria = await storage.createCriteria({
+          evaluationId,
+          templateId: null,
+          name: tc.name,
+          category: tc.category,
+          weight: tc.weight,
+          sortOrder: tc.sortOrder,
+        });
+        createdCriteria.push(newCriteria);
+      }
+      
+      res.status(201).json({ applied: createdCriteria.length, criteria: createdCriteria });
+    } catch (error) {
+      console.error("Failed to apply template:", error);
+      res.status(500).json({ error: "Failed to apply template" });
+    }
+  });
+
   // Scores routes
   app.get("/api/evaluations/:evaluationId/scores", requireAuth, async (req, res) => {
     const scoresList = await storage.getScoresByEvaluation(req.params.evaluationId);
