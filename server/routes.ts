@@ -338,7 +338,12 @@ export async function registerRoutes(
       const code = await storage.getNextInitiativeCode();
       // Parse without requiring code since it's auto-generated
       const inputSchema = insertInitiativeSchema.omit({ code: true });
-      const data = inputSchema.parse(req.body);
+      const body = {
+        ...req.body,
+        startDate: req.body.startDate ? new Date(req.body.startDate) : null,
+        dueDate: req.body.dueDate ? new Date(req.body.dueDate) : null,
+      };
+      const data = inputSchema.parse(body);
       const initiative = await storage.createInitiative({
         ...data,
         code,
@@ -464,7 +469,12 @@ export async function registerRoutes(
     try {
       const code = await storage.getNextDecisionCode();
       const inputSchema = insertDecisionSchema.omit({ code: true });
-      const data = inputSchema.parse(req.body);
+      const body = {
+        ...req.body,
+        dueDate: req.body.dueDate ? new Date(req.body.dueDate) : null,
+        decisionDate: req.body.decisionDate ? new Date(req.body.decisionDate) : null,
+      };
+      const data = inputSchema.parse(body);
       const decision = await storage.createDecision({
         ...data,
         code,
@@ -509,7 +519,12 @@ export async function registerRoutes(
 
   app.post("/api/milestones", requireAdmin, async (req, res) => {
     try {
-      const data = insertMilestoneSchema.parse(req.body);
+      const body = {
+        ...req.body,
+        dueDate: req.body.dueDate ? new Date(req.body.dueDate) : null,
+        completedDate: req.body.completedDate ? new Date(req.body.completedDate) : null,
+      };
+      const data = insertMilestoneSchema.parse(body);
       const milestone = await storage.createMilestone(data);
       res.status(201).json(milestone);
     } catch (error) {
@@ -562,7 +577,13 @@ export async function registerRoutes(
 
   app.post("/api/evaluations", requireAdmin, async (req, res) => {
     try {
-      const data = insertEvaluationSchema.parse(req.body);
+      // Convert date strings to Date objects
+      const body = {
+        ...req.body,
+        startDate: req.body.startDate ? new Date(req.body.startDate) : null,
+        endDate: req.body.endDate ? new Date(req.body.endDate) : null,
+      };
+      const data = insertEvaluationSchema.parse(body);
       const evaluation = await storage.createEvaluation({
         ...data,
         updatedBy: req.session.userId,
