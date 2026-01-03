@@ -123,13 +123,13 @@ export default function PortfolioDetailPage() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${portfolio?.name?.replace(/[^a-zA-Z0-9-_\s]/g, "").replace(/\s+/g, "_") || "Portfolio"}_Phase0_Deliverables.zip`;
+      a.download = `${portfolio?.name?.replace(/[^a-zA-Z0-9-_\s]/g, "").replace(/\s+/g, "_") || "Portfolio"}_Phase0_Master_Deliverable.docx`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
       
-      toast({ title: "Documents generated successfully", description: "Your Phase 0 deliverables have been downloaded." });
+      toast({ title: "Document generated successfully", description: "Your Phase 0 master deliverable has been downloaded." });
     } catch (error) {
       toast({ 
         variant: "destructive", 

@@ -733,51 +733,466 @@ async function generateExecutiveDeckOutline(
   return Packer.toBuffer(doc);
 }
 
+async function generateMasterDocument(
+  data: PortfolioData,
+  aiContent: GeneratedContent
+): Promise<Buffer> {
+  const { portfolio, initiatives, risks, stakeholders, decisions, decisionGates, milestones, assumptions } = data;
+  const charterMap = new Map(aiContent.initiativeCharters.map(c => [c.code, c.charter]));
+  const initiativeMap = new Map(initiatives.map(i => [i.id, i.code]));
+
+  const pageBreak = new Paragraph({ pageBreakBefore: true, children: [] });
+
+  const sections: any[] = [];
+
+  sections.push(
+    new Paragraph({
+      children: [new TextRun({ text: "PHASE 0 MASTER DELIVERABLE", bold: true, size: 56 })],
+      heading: HeadingLevel.TITLE,
+      alignment: AlignmentType.CENTER,
+    }),
+    new Paragraph({
+      children: [new TextRun({ text: portfolio.name, size: 40, bold: true })],
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 400 },
+    }),
+    new Paragraph({
+      children: [
+        new TextRun({ text: `Generated: ${formatDate(new Date())}`, size: 24, italics: true }),
+      ],
+      alignment: AlignmentType.CENTER,
+    }),
+    new Paragraph({
+      children: [
+        new TextRun({ text: `Sponsor: ${portfolio.sponsor || "TBD"}`, size: 24, italics: true }),
+      ],
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 600 },
+    }),
+    new Paragraph({
+      text: "TABLE OF CONTENTS",
+      heading: HeadingLevel.HEADING_1,
+      alignment: AlignmentType.CENTER,
+      spacing: { before: 400, after: 300 },
+    }),
+    new Paragraph({ text: "1. Engagement Charter", spacing: { after: 100 } }),
+    new Paragraph({ text: "2. Portfolio Register", spacing: { after: 100 } }),
+    new Paragraph({ text: "3. Risk Register", spacing: { after: 100 } }),
+    new Paragraph({ text: "4. Pilot Charters", spacing: { after: 100 } }),
+    new Paragraph({ text: "5. Governance & RACI Matrix", spacing: { after: 100 } }),
+    new Paragraph({ text: "6. Weekly Progress Note", spacing: { after: 100 } }),
+    new Paragraph({ text: "7. Executive Deck Outline", spacing: { after: 400 } })
+  );
+
+  sections.push(
+    pageBreak,
+    new Paragraph({
+      children: [new TextRun({ text: "SECTION 1: ENGAGEMENT CHARTER", bold: true, size: 48 })],
+      heading: HeadingLevel.HEADING_1,
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 400 },
+    }),
+    new Paragraph({
+      text: "1.1 Executive Summary",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 300, after: 200 },
+    }),
+    new Paragraph({ text: aiContent.executiveSummary, spacing: { after: 300 } }),
+    new Paragraph({
+      text: "1.2 Portfolio Overview",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 300, after: 200 },
+    }),
+    new Paragraph({ text: `Objective: ${portfolio.objective || "[To be defined]"}` }),
+    new Paragraph({ text: `Timeframe: ${portfolio.timeframe || "[To be defined]"}` }),
+    new Paragraph({ text: `Current Status: ${portfolio.status}` }),
+    new Paragraph({ text: `Overall RAG: ${portfolio.rag}`, spacing: { after: 300 } }),
+    new Paragraph({
+      text: "1.3 Key Insights",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 300, after: 200 },
+    }),
+    ...aiContent.keyInsights.map(insight => new Paragraph({ text: `• ${insight}`, spacing: { after: 100 } })),
+    new Paragraph({
+      text: "1.4 Key Stakeholders",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 300, after: 200 },
+    }),
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({ children: [new Paragraph({ text: "Name", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Title", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Department", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Contact", bold: true } as any)] }),
+          ],
+        }),
+        ...stakeholders.map(s => new TableRow({
+          children: [
+            new TableCell({ children: [new Paragraph({ text: s.name })] }),
+            new TableCell({ children: [new Paragraph({ text: s.title || "TBD" })] }),
+            new TableCell({ children: [new Paragraph({ text: s.department || "TBD" })] }),
+            new TableCell({ children: [new Paragraph({ text: s.email || "TBD" })] }),
+          ],
+        })),
+      ],
+    }),
+    new Paragraph({
+      text: "1.5 Approval",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 400, after: 200 },
+    }),
+    new Paragraph({ text: "Sponsor Signature: _________________________ Date: _________" }),
+    new Paragraph({ text: "Project Lead Signature: _________________________ Date: _________", spacing: { after: 300 } })
+  );
+
+  sections.push(
+    pageBreak,
+    new Paragraph({
+      children: [new TextRun({ text: "SECTION 2: PORTFOLIO REGISTER", bold: true, size: 48 })],
+      heading: HeadingLevel.HEADING_1,
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 400 },
+    }),
+    new Paragraph({
+      text: `Total Initiatives: ${initiatives.length}`,
+      spacing: { after: 300 },
+    }),
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({ children: [new Paragraph({ text: "Code", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Title", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Owner", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Stage", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Priority", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "RAG", bold: true } as any)] }),
+          ],
+        }),
+        ...initiatives.map(init => new TableRow({
+          children: [
+            new TableCell({ children: [new Paragraph({ text: init.code })] }),
+            new TableCell({ children: [new Paragraph({ text: init.title })] }),
+            new TableCell({ children: [new Paragraph({ text: init.owner || "TBD" })] }),
+            new TableCell({ children: [new Paragraph({ text: init.stage })] }),
+            new TableCell({ children: [new Paragraph({ text: String(init.priority) })] }),
+            new TableCell({ children: [new Paragraph({ text: init.rag })] }),
+          ],
+        })),
+      ],
+    }),
+    new Paragraph({
+      text: "2.1 Initiative Details",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 400, after: 200 },
+    })
+  );
+
+  initiatives.forEach((init, idx) => {
+    sections.push(
+      new Paragraph({
+        text: `${idx + 1}. ${init.code}: ${init.title}`,
+        heading: HeadingLevel.HEADING_3,
+        spacing: { before: 200, after: 100 },
+      }),
+      new Paragraph({ text: `Problem: ${init.problem || "[To be defined]"}` }),
+      new Paragraph({ text: `Target Users: ${init.targetUsers || "[To be defined]"}` }),
+      new Paragraph({ text: `Expected Outcomes: ${init.expectedOutcomes || "[To be defined]"}` }),
+      new Paragraph({ text: `Dates: ${formatDate(init.startDate)} - ${formatDate(init.dueDate)}`, spacing: { after: 200 } })
+    );
+  });
+
+  sections.push(
+    pageBreak,
+    new Paragraph({
+      children: [new TextRun({ text: "SECTION 3: RISK REGISTER", bold: true, size: 48 })],
+      heading: HeadingLevel.HEADING_1,
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 400 },
+    }),
+    new Paragraph({
+      text: `Total Risks: ${risks.length} | High Risks (Score >= 15): ${risks.filter(r => r.likelihood * r.impact >= 15).length}`,
+      spacing: { after: 300 },
+    }),
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({ children: [new Paragraph({ text: "Code", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Risk Description", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "L", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "I", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Score", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Owner", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "RAG", bold: true } as any)] }),
+          ],
+        }),
+        ...risks.map(risk => new TableRow({
+          children: [
+            new TableCell({ children: [new Paragraph({ text: risk.code })] }),
+            new TableCell({ children: [new Paragraph({ text: risk.risk })] }),
+            new TableCell({ children: [new Paragraph({ text: String(risk.likelihood) })] }),
+            new TableCell({ children: [new Paragraph({ text: String(risk.impact) })] }),
+            new TableCell({ children: [new Paragraph({ text: String(risk.likelihood * risk.impact) })] }),
+            new TableCell({ children: [new Paragraph({ text: risk.owner || "TBD" })] }),
+            new TableCell({ children: [new Paragraph({ text: risk.rag })] }),
+          ],
+        })),
+      ],
+    }),
+    new Paragraph({
+      text: "3.1 Mitigation Strategies",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 400, after: 200 },
+    })
+  );
+
+  risks.forEach(risk => {
+    sections.push(
+      new Paragraph({
+        text: `${risk.code}: ${risk.risk}`,
+        heading: HeadingLevel.HEADING_3,
+        spacing: { before: 200, after: 100 },
+      }),
+      new Paragraph({ text: `Mitigation: ${risk.mitigation || "[To be defined]"}`, spacing: { after: 200 } })
+    );
+  });
+
+  sections.push(
+    pageBreak,
+    new Paragraph({
+      children: [new TextRun({ text: "SECTION 4: PILOT CHARTERS", bold: true, size: 48 })],
+      heading: HeadingLevel.HEADING_1,
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 400 },
+    })
+  );
+
+  initiatives.forEach((init, index) => {
+    const charter = charterMap.get(init.code) || "[Charter content to be added by human reviewer]";
+    sections.push(
+      new Paragraph({
+        text: `4.${index + 1} ${init.code}: ${init.title}`,
+        heading: HeadingLevel.HEADING_2,
+        spacing: { before: 400, after: 200 },
+      }),
+      new Paragraph({ text: `Owner: ${init.owner || "[MISSING]"}` }),
+      new Paragraph({ text: `Stage: ${init.stage} | Priority: ${init.priority} | RAG: ${init.rag}`, spacing: { after: 200 } }),
+      new Paragraph({ text: "Problem Statement:", heading: HeadingLevel.HEADING_3 }),
+      new Paragraph({ text: init.problem || "[To be defined]", spacing: { after: 200 } }),
+      new Paragraph({ text: "Target Users:", heading: HeadingLevel.HEADING_3 }),
+      new Paragraph({ text: init.targetUsers || "[To be defined]", spacing: { after: 200 } }),
+      new Paragraph({ text: "Expected Outcomes:", heading: HeadingLevel.HEADING_3 }),
+      new Paragraph({ text: init.expectedOutcomes || "[To be defined]", spacing: { after: 200 } }),
+      new Paragraph({ text: "Charter (AI-Generated Draft):", heading: HeadingLevel.HEADING_3 }),
+      new Paragraph({ text: charter, spacing: { after: 200 } }),
+      new Paragraph({ text: "RACI Assignment:", heading: HeadingLevel.HEADING_3 }),
+      new Paragraph({ text: `Accountable: ${init.accountable || "[MISSING]"} | Responsible: ${init.responsible || "[MISSING]"}` }),
+      new Paragraph({ text: `Consulted: ${init.consulted || "N/A"} | Informed: ${init.informed || "N/A"}`, spacing: { after: 300 } })
+    );
+  });
+
+  sections.push(
+    pageBreak,
+    new Paragraph({
+      children: [new TextRun({ text: "SECTION 5: GOVERNANCE & RACI MATRIX", bold: true, size: 48 })],
+      heading: HeadingLevel.HEADING_1,
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 400 },
+    }),
+    new Paragraph({
+      text: "5.1 Key Stakeholders",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 300, after: 200 },
+    }),
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({ children: [new Paragraph({ text: "Name", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Title", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Department", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Email", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Phone", bold: true } as any)] }),
+          ],
+        }),
+        ...stakeholders.map(s => new TableRow({
+          children: [
+            new TableCell({ children: [new Paragraph({ text: s.name })] }),
+            new TableCell({ children: [new Paragraph({ text: s.title || "TBD" })] }),
+            new TableCell({ children: [new Paragraph({ text: s.department || "TBD" })] }),
+            new TableCell({ children: [new Paragraph({ text: s.email || "TBD" })] }),
+            new TableCell({ children: [new Paragraph({ text: s.phone || "TBD" })] }),
+          ],
+        })),
+      ],
+    }),
+    new Paragraph({
+      text: "5.2 Initiative RACI Matrix",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 400, after: 200 },
+    }),
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({ children: [new Paragraph({ text: "Initiative", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "A", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "R", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "C", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "I", bold: true } as any)] }),
+          ],
+        }),
+        ...initiatives.map(init => new TableRow({
+          children: [
+            new TableCell({ children: [new Paragraph({ text: `${init.code}: ${init.title}` })] }),
+            new TableCell({ children: [new Paragraph({ text: init.accountable || "[MISSING]" })] }),
+            new TableCell({ children: [new Paragraph({ text: init.responsible || "[MISSING]" })] }),
+            new TableCell({ children: [new Paragraph({ text: init.consulted || "N/A" })] }),
+            new TableCell({ children: [new Paragraph({ text: init.informed || "N/A" })] }),
+          ],
+        })),
+      ],
+    }),
+    new Paragraph({
+      text: "5.3 Governance Notes",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 400, after: 200 },
+    }),
+    new Paragraph({ text: "[Governance structure and meeting cadence to be defined by human reviewer]", spacing: { after: 300 } })
+  );
+
+  const topRisks = risks.sort((a, b) => b.likelihood * b.impact - a.likelihood * a.impact).slice(0, 5);
+  const pendingDecisions = decisions.filter(d => d.status === "PENDING");
+
+  sections.push(
+    pageBreak,
+    new Paragraph({
+      children: [new TextRun({ text: "SECTION 6: WEEKLY PROGRESS NOTE", bold: true, size: 48 })],
+      heading: HeadingLevel.HEADING_1,
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 200 },
+    }),
+    new Paragraph({
+      children: [new TextRun({ text: `Week of: ${formatDate(new Date())}`, size: 24 })],
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 400 },
+    }),
+    new Paragraph({
+      text: "6.1 Headline",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 300, after: 200 },
+    }),
+    new Paragraph({ text: aiContent.weeklyHeadline, spacing: { after: 300 } }),
+    new Paragraph({
+      text: "6.2 Executive Summary",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 300, after: 200 },
+    }),
+    new Paragraph({ text: aiContent.weeklySummary, spacing: { after: 300 } }),
+    new Paragraph({
+      text: "6.3 Initiative Status",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 300, after: 200 },
+    }),
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({ children: [new Paragraph({ text: "Initiative", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Owner", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "Stage", bold: true } as any)] }),
+            new TableCell({ children: [new Paragraph({ text: "RAG", bold: true } as any)] }),
+          ],
+        }),
+        ...initiatives.map(init => new TableRow({
+          children: [
+            new TableCell({ children: [new Paragraph({ text: `${init.code}: ${init.title}` })] }),
+            new TableCell({ children: [new Paragraph({ text: init.owner || "TBD" })] }),
+            new TableCell({ children: [new Paragraph({ text: init.stage })] }),
+            new TableCell({ children: [new Paragraph({ text: init.rag })] }),
+          ],
+        })),
+      ],
+    }),
+    new Paragraph({
+      text: "6.4 Key Risks",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 400, after: 200 },
+    }),
+    ...topRisks.map(risk => new Paragraph({
+      text: `• ${risk.code}: ${risk.risk} (Score: ${risk.likelihood * risk.impact})`,
+      spacing: { after: 100 },
+    })),
+    new Paragraph({
+      text: "6.5 Pending Decisions",
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 400, after: 200 },
+    }),
+    ...(pendingDecisions.length === 0
+      ? [new Paragraph({ text: "No pending decisions at this time." })]
+      : pendingDecisions.map(dec => new Paragraph({
+          text: `• ${dec.code}: ${dec.decisionNeeded} (Due: ${formatDate(dec.dueDate)})`,
+          spacing: { after: 100 },
+        }))
+    )
+  );
+
+  sections.push(
+    pageBreak,
+    new Paragraph({
+      children: [new TextRun({ text: "SECTION 7: EXECUTIVE DECK OUTLINE", bold: true, size: 48 })],
+      heading: HeadingLevel.HEADING_1,
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 200 },
+    }),
+    new Paragraph({
+      children: [new TextRun({ text: "Note: This section provides an outline for an executive presentation. Convert to slides as needed.", italics: true, size: 20 })],
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 400 },
+    }),
+    new Paragraph({ text: "Slide 1: Title Slide", heading: HeadingLevel.HEADING_2, spacing: { before: 300, after: 200 } }),
+    new Paragraph({ text: `Title: ${portfolio.name}` }),
+    new Paragraph({ text: `Subtitle: Phase 0 Portfolio Review` }),
+    new Paragraph({ text: `Sponsor: ${portfolio.sponsor || "TBD"}` }),
+    new Paragraph({ text: `Date: ${formatDate(new Date())}`, spacing: { after: 300 } }),
+    new Paragraph({ text: "Slide 2: Executive Summary", heading: HeadingLevel.HEADING_2, spacing: { before: 300, after: 200 } }),
+    new Paragraph({ text: aiContent.executiveSummary, spacing: { after: 300 } }),
+    new Paragraph({ text: "Slide 3: Portfolio at a Glance", heading: HeadingLevel.HEADING_2, spacing: { before: 300, after: 200 } }),
+    new Paragraph({ text: `• Total Initiatives: ${initiatives.length}` }),
+    new Paragraph({ text: `• Red Status: ${initiatives.filter(i => i.rag === "RED").length}` }),
+    new Paragraph({ text: `• Amber Status: ${initiatives.filter(i => i.rag === "AMBER").length}` }),
+    new Paragraph({ text: `• Green Status: ${initiatives.filter(i => i.rag === "GREEN").length}` }),
+    new Paragraph({ text: `• Total Risks: ${risks.length}`, spacing: { after: 300 } }),
+    new Paragraph({ text: "Slide 4: Key Insights", heading: HeadingLevel.HEADING_2, spacing: { before: 300, after: 200 } }),
+    ...aiContent.keyInsights.map(insight => new Paragraph({ text: `• ${insight}`, spacing: { after: 100 } })),
+    new Paragraph({ text: "Slide 5: Initiative Overview", heading: HeadingLevel.HEADING_2, spacing: { before: 300, after: 200 } }),
+    ...initiatives.slice(0, 5).map(init => new Paragraph({ text: `• ${init.code}: ${init.title} (${init.rag})`, spacing: { after: 100 } })),
+    new Paragraph({ text: "Slide 6: Top Risks", heading: HeadingLevel.HEADING_2, spacing: { before: 300, after: 200 } }),
+    ...topRisks.map(risk => new Paragraph({ text: `• ${risk.code}: ${risk.risk} (Score: ${risk.likelihood * risk.impact})`, spacing: { after: 100 } })),
+    new Paragraph({ text: "Slide 7: Next Steps", heading: HeadingLevel.HEADING_2, spacing: { before: 300, after: 200 } }),
+    new Paragraph({ text: "• [Next steps to be defined by human reviewer]" }),
+    new Paragraph({ text: "• [Key decisions required]" }),
+    new Paragraph({ text: "• [Timeline milestones]", spacing: { after: 300 } }),
+    new Paragraph({ text: "Slide 8: Q&A / Discussion", heading: HeadingLevel.HEADING_2, spacing: { before: 300, after: 200 } }),
+    new Paragraph({ text: "[Open discussion points]" })
+  );
+
+  const doc = new Document({ sections: [{ properties: {}, children: sections }] });
+  return Packer.toBuffer(doc);
+}
+
 export async function generateAllDocuments(data: PortfolioData): Promise<Buffer> {
   const aiContent = await generateAIContent(data);
-
-  const folderName = sanitizeFolderName(data.portfolio.name);
-
-  const [
-    engagementCharter,
-    portfolioRegister,
-    riskRegister,
-    pilotCharters,
-    governanceRACI,
-    weeklyProgressNote,
-    executiveDeckOutline,
-  ] = await Promise.all([
-    generateEngagementCharter(data, aiContent),
-    generatePortfolioRegister(data),
-    generateRiskRegister(data),
-    generatePilotCharters(data, aiContent),
-    generateGovernanceRACI(data),
-    generateWeeklyProgressNote(data, aiContent),
-    generateExecutiveDeckOutline(data, aiContent),
-  ]);
-
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    const passthrough = new PassThrough();
-
-    passthrough.on("data", (chunk: Buffer) => chunks.push(chunk));
-    passthrough.on("end", () => resolve(Buffer.concat(chunks)));
-    passthrough.on("error", reject);
-
-    const archive = archiver("zip", { zlib: { level: 9 } });
-    archive.on("error", reject);
-    archive.pipe(passthrough);
-
-    archive.append(engagementCharter, { name: `${folderName}/Engagement_Charter.docx` });
-    archive.append(portfolioRegister as Buffer, { name: `${folderName}/Portfolio_Register.xlsx` });
-    archive.append(riskRegister as Buffer, { name: `${folderName}/Risk_Register.xlsx` });
-    archive.append(pilotCharters, { name: `${folderName}/Pilot_Charters.docx` });
-    archive.append(governanceRACI, { name: `${folderName}/Governance_RACI.docx` });
-    archive.append(weeklyProgressNote, { name: `${folderName}/Weekly_Progress_Note.docx` });
-    archive.append(executiveDeckOutline, { name: `${folderName}/Executive_Deck_Outline.docx` });
-
-    archive.finalize();
-  });
+  return generateMasterDocument(data, aiContent);
 }
 
 export type { PortfolioData };

@@ -953,7 +953,7 @@ export async function registerRoutes(
       
       const { generateAllDocuments } = await import("./documentGenerator");
       
-      const zipBuffer = await generateAllDocuments({
+      const docBuffer = await generateAllDocuments({
         portfolio,
         initiatives,
         risks: risksData,
@@ -966,9 +966,9 @@ export async function registerRoutes(
       
       const sanitizedName = portfolio.name.replace(/[^a-zA-Z0-9-_\s]/g, "").replace(/\s+/g, "_");
       
-      res.setHeader("Content-Type", "application/zip");
-      res.setHeader("Content-Disposition", `attachment; filename="${sanitizedName}_Phase0_Deliverables.zip"`);
-      res.send(zipBuffer);
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+      res.setHeader("Content-Disposition", `attachment; filename="${sanitizedName}_Phase0_Master_Deliverable.docx"`);
+      res.send(docBuffer);
     } catch (error) {
       console.error("Document generation failed:", error);
       res.status(500).json({ error: "Failed to generate documents" });
