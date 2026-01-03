@@ -1,12 +1,6 @@
 import OpenAI from "openai";
 import mammoth from "mammoth";
 import ExcelJS from "exceljs";
-import { createRequire } from "module";
-
-// pdf-parse is a CommonJS module - need to handle both default and named exports
-const require = createRequire(import.meta.url);
-const pdfParseModule = require("pdf-parse");
-const pdfParse = pdfParseModule.default || pdfParseModule;
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
@@ -26,6 +20,9 @@ export interface ExtractionResult {
 }
 
 async function extractTextFromPDF(buffer: Buffer): Promise<string> {
+  // Dynamic import for pdf-parse module
+  const pdfParseModule = await import("pdf-parse") as any;
+  const pdfParse = pdfParseModule.default || pdfParseModule;
   const data = await pdfParse(buffer);
   return data.text;
 }
