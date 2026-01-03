@@ -4,6 +4,8 @@ import { storage } from "./storage";
 import { pushSchema } from "./pushSchema";
 import { seedSuperAdmin } from "./seed";
 import session from "express-session";
+import multer from "multer";
+import { extractTextFromDocument, extractCriteriaFromText } from "./criteriaExtractor";
 import { 
   insertProfileSchema, insertPortfolioSchema, insertInitiativeSchema,
   insertRiskSchema, insertDecisionSchema, insertMilestoneSchema,
@@ -16,6 +18,11 @@ import {
 } from "@shared/schema";
 import { z } from "zod";
 import { createHash } from "crypto";
+
+const upload = multer({ 
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 } // 10MB limit
+});
 
 // Session augmentation
 declare module "express-session" {
@@ -702,6 +709,58 @@ export async function registerRoutes(
   app.delete("/api/criteria/:id", requireAdmin, async (req, res) => {
     await storage.deleteCriteria(req.params.id);
     res.json({ success: true });
+  });
+
+  // Extract criteria from document
+  app.post("/api/criteria/extract-from-document", requireAdmin, upload.single('document'), async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ error: "No file uploaded" });
+      }
+
+      const { buffer, mimetype, originalname } = req.file;
+      
+      // Server-side file type validation
+      const allowedMimeTypes = [
+        'application/pdf',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'application/vnd.ms-excel'
+      ];
+      const allowedExtensions = ['.pdf', '.docx', '.doc', '.xlsx', '.xls'];
+      const fileExtension = originalname.toLowerCase().substring(originalname.lastIndexOf('.'));
+      
+      if (!allowedMimeTypes.includes(mimetype) && !allowedExtensions.includes(fileExtension)) {
+        return res.status(400).json({ error: "Invalid file type. Only PDF, Word, and Excel files are allowed." });
+      }
+      
+      // Extract text from document
+      const documentText = await extractTextFromDocument(buffer, mimetype, originalname);
+      
+      if (!documentText || documentText.trim().length < 50) {
+        return res.status(400).json({ error: "Could not extract sufficient text from document" });
+      }
+
+      // Use AI to extract criteria
+      const result = await extractCriteriaFromText(documentText);
+      
+      if (!result.success) {
+        return res.status(500).json({ error: result.error || "Failed to extract criteria" });
+      }
+
+      res.json({
+        success: true,
+        criteria: result.criteria,
+        documentSummary: result.documentSummary,
+        fileName: originalname,
+      });
+    } catch (error) {
+      console.error("Document extraction error:", error);
+      res.status(500).json({ 
+        error: error instanceof Error ? error.message : "Failed to process document" 
+      });
+    }
   });
 
   // Reviewers routes
