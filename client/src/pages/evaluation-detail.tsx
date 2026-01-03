@@ -112,6 +112,20 @@ export default function EvaluationDetailPage() {
     },
   });
 
+  const updateStatusMutation = useMutation({
+    mutationFn: async (status: string) => {
+      const response = await apiRequest("PATCH", `/api/evaluations/${id}`, { status });
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/evaluations", id] });
+      toast({ title: "Status updated" });
+    },
+    onError: () => {
+      toast({ variant: "destructive", title: "Failed to update status" });
+    },
+  });
+
   const candidateForm = useForm({ resolver: zodResolver(candidateSchema), defaultValues: { vendorName: "", productName: "", category: "", region: "", website: "", notes: "" } });
   const criteriaForm = useForm({ resolver: zodResolver(criteriaSchema), defaultValues: { name: "", category: "", weight: 5 } });
   const reviewerForm = useForm({ resolver: zodResolver(reviewerSchema), defaultValues: { name: "", title: "", department: "", email: "" } });
@@ -223,7 +237,21 @@ export default function EvaluationDetailPage() {
         <div className="flex items-center gap-3 flex-wrap">
           <h1 className="text-3xl font-bold tracking-tight">{evaluation.title}</h1>
           <Badge variant="outline" className="capitalize">{evaluation.evaluationType.toLowerCase()}</Badge>
-          <StatusBadge status={evaluation.status} />
+          {isAdmin ? (
+            <Select value={evaluation.status} onValueChange={(value) => updateStatusMutation.mutate(value)}>
+              <SelectTrigger className="w-[140px]" data-testid="select-evaluation-status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="DRAFT">Draft</SelectItem>
+                <SelectItem value="IN_PROGRESS">In Progress</SelectItem>
+                <SelectItem value="COMPLETED">Completed</SelectItem>
+                <SelectItem value="CANCELLED">Cancelled</SelectItem>
+              </SelectContent>
+            </Select>
+          ) : (
+            <StatusBadge status={evaluation.status} />
+          )}
         </div>
         {evaluation.notes && <p className="text-muted-foreground mt-2 max-w-3xl">{evaluation.notes}</p>}
         <div className="flex items-center gap-4 mt-2 text-sm text-muted-foreground flex-wrap">
