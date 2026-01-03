@@ -31,7 +31,7 @@ const templateSchema = z.object({
 const criteriaSchema = z.object({
   name: z.string().min(1, "Name is required"),
   category: z.string().optional(),
-  weight: z.coerce.number().min(0).max(100).default(10),
+  weight: z.coerce.number().min(0).max(10).default(5),
 });
 
 type TemplateForm = z.infer<typeof templateSchema>;
@@ -60,7 +60,7 @@ export default function SettingsTemplatesPage() {
 
   const criteriaForm = useForm<CriteriaForm>({
     resolver: zodResolver(criteriaSchema),
-    defaultValues: { name: "", category: "", weight: 10 },
+    defaultValues: { name: "", category: "", weight: 5 },
   });
 
   const createTemplateMutation = useMutation({
@@ -288,9 +288,9 @@ export default function SettingsTemplatesPage() {
                                 name="weight"
                                 render={({ field }) => (
                                   <FormItem>
-                                    <FormLabel>Weight (0-100)</FormLabel>
+                                    <FormLabel>Weight (0-10)</FormLabel>
                                     <FormControl>
-                                      <Input type="number" min={0} max={100} {...field} />
+                                      <Input type="number" min={0} max={10} {...field} />
                                     </FormControl>
                                   </FormItem>
                                 )}
@@ -351,7 +351,7 @@ export default function SettingsTemplatesPage() {
                           )}
                         </div>
                         <div className="flex items-center gap-3">
-                          <Badge>{criteria.weight}%</Badge>
+                          <Badge>{criteria.weight}</Badge>
                           <Button
                             variant="ghost"
                             size="icon"
@@ -364,7 +364,7 @@ export default function SettingsTemplatesPage() {
                     ))}
                     <div className="pt-4 border-t">
                       <p className="text-sm text-muted-foreground">
-                        Total weight: {templateDetail.criteria.reduce((sum, c) => sum + c.weight, 0)}%
+                        Total weight: {templateDetail.criteria.reduce((sum, c) => sum + c.weight, 0)}
                       </p>
                     </div>
                   </div>

@@ -35,7 +35,7 @@ const candidateSchema = z.object({
 const criteriaSchema = z.object({
   name: z.string().min(1, "Name is required"),
   category: z.string().optional(),
-  weight: z.coerce.number().min(0).max(100).default(10),
+  weight: z.coerce.number().min(0).max(10).default(5),
 });
 
 const reviewerSchema = z.object({
@@ -95,7 +95,7 @@ export default function EvaluationDetailPage() {
   });
 
   const candidateForm = useForm({ resolver: zodResolver(candidateSchema), defaultValues: { vendorName: "", productName: "", category: "", region: "", website: "", notes: "" } });
-  const criteriaForm = useForm({ resolver: zodResolver(criteriaSchema), defaultValues: { name: "", category: "", weight: 10 } });
+  const criteriaForm = useForm({ resolver: zodResolver(criteriaSchema), defaultValues: { name: "", category: "", weight: 5 } });
   const reviewerForm = useForm({ resolver: zodResolver(reviewerSchema), defaultValues: { name: "", title: "", department: "", email: "" } });
 
   const createCandidateMutation = useMutation({
@@ -293,7 +293,7 @@ export default function EvaluationDetailPage() {
           <div className="flex justify-between items-center">
             <div>
               <h2 className="text-lg font-semibold">Evaluation Criteria</h2>
-              <p className="text-sm text-muted-foreground">Total weight: {totalWeight}/100</p>
+              <p className="text-sm text-muted-foreground">Total weight: {totalWeight}</p>
             </div>
             {isAdmin && (
               <Dialog open={isAddCriteriaOpen} onOpenChange={setIsAddCriteriaOpen}>
@@ -310,7 +310,7 @@ export default function EvaluationDetailPage() {
                           <FormItem><FormLabel>Category</FormLabel><FormControl><Input {...field} /></FormControl></FormItem>
                         )} />
                         <FormField control={criteriaForm.control} name="weight" render={({ field }) => (
-                          <FormItem><FormLabel>Weight (0-100)</FormLabel><FormControl><Input type="number" min={0} max={100} {...field} /></FormControl></FormItem>
+                          <FormItem><FormLabel>Weight (0-10)</FormLabel><FormControl><Input type="number" min={0} max={10} {...field} /></FormControl></FormItem>
                         )} />
                       </div>
                       <div className="flex justify-end gap-2">
@@ -329,7 +329,7 @@ export default function EvaluationDetailPage() {
               columns={[
                 { key: "name", header: "Criteria", cell: (r) => <span className="font-medium">{r.name}</span> },
                 { key: "category", header: "Category", cell: (r) => r.category || "-" },
-                { key: "weight", header: "Weight", cell: (r) => <Badge variant="outline">{r.weight}%</Badge> },
+                { key: "weight", header: "Weight", cell: (r) => <Badge variant="outline">{r.weight}</Badge> },
               ]}
               emptyMessage="No criteria defined"
             />
@@ -422,7 +422,7 @@ export default function EvaluationDetailPage() {
                       <div key={criteria.id} className="flex items-center gap-4 p-4 border rounded-md">
                         <div className="flex-1">
                           <p className="font-medium">{criteria.name}</p>
-                          <p className="text-xs text-muted-foreground">Weight: {criteria.weight}%</p>
+                          <p className="text-xs text-muted-foreground">Weight: {criteria.weight}</p>
                           {hasDisagreement && <Badge variant="destructive" className="mt-1">Disagreement</Badge>}
                         </div>
                         <div className="flex items-center gap-2">
