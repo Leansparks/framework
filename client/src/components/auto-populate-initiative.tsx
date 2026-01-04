@@ -493,7 +493,7 @@ export function AutoPopulateInitiative({ portfolioId, portfolioName, onClose, on
               <CardTitle className="text-base">Initiative Overview</CardTitle>
               <CardDescription>Core information about the initiative</CardDescription>
             </div>
-            <RagBadge rag={editedData.dashboard_signals.initiative_rag as "RED" | "AMBER" | "GREEN"} />
+            <RagBadge status={(editedData.dashboard_signals?.initiative_rag || "GREEN") as "RED" | "AMBER" | "GREEN"} />
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
