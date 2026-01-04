@@ -1035,7 +1035,13 @@ export async function registerRoutes(
   });
   
   app.get("/api/check-openai-key", requireAuth, async (req, res) => {
-    res.json({ configured: !!process.env.OPENAI_API_KEY });
+    // Check for Replit AI Integration first, then user's own key
+    const hasReplitAI = !!(process.env.AI_INTEGRATIONS_OPENAI_API_KEY && process.env.AI_INTEGRATIONS_OPENAI_BASE_URL);
+    const hasUserKey = !!process.env.OPENAI_API_KEY;
+    res.json({ 
+      configured: hasReplitAI || hasUserKey,
+      provider: hasReplitAI ? 'replit' : hasUserKey ? 'openai' : null
+    });
   });
 
   // Auto-Populate Initiative endpoint (Portfolio-Scoped)
@@ -1172,10 +1178,16 @@ Output strict JSON using this schema:
 IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
 
       const OpenAI = (await import("openai")).default;
-      const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+      
+      // Use Replit AI Integration if available, otherwise fall back to user's OpenAI key
+      const useReplitAI = process.env.AI_INTEGRATIONS_OPENAI_API_KEY && process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
+      const openai = new OpenAI({ 
+        apiKey: useReplitAI ? process.env.AI_INTEGRATIONS_OPENAI_API_KEY : process.env.OPENAI_API_KEY,
+        baseURL: useReplitAI ? process.env.AI_INTEGRATIONS_OPENAI_BASE_URL : undefined,
+      });
 
       const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: useReplitAI ? "gpt-4o" : "gpt-4o",
         messages: [
           {
             role: "system",
@@ -1183,8 +1195,7 @@ IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
           },
           { role: "user", content: prompt },
         ],
-        temperature: 0.7,
-        max_tokens: 4000,
+        ...(useReplitAI ? { max_completion_tokens: 4000 } : { temperature: 0.7, max_tokens: 4000 }),
       });
 
       const content = response.choices[0]?.message?.content || "{}";
