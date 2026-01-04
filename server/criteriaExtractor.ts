@@ -20,10 +20,24 @@ export interface ExtractionResult {
 }
 
 async function extractTextFromPDF(buffer: Buffer): Promise<string> {
-  // Dynamic import for pdf-parse module - uses PDFParse named export
-  const { PDFParse } = await import("pdf-parse");
-  const data = await PDFParse(buffer);
-  return data.text;
+  // Use legacy build for Node.js compatibility
+  const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  
+  // Convert Buffer to Uint8Array for pdfjs-dist
+  const uint8Array = new Uint8Array(buffer);
+  const pdf = await pdfjsLib.getDocument({ data: uint8Array }).promise;
+  
+  const textParts: string[] = [];
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const textContent = await page.getTextContent();
+    const pageText = textContent.items
+      .map((item: any) => item.str)
+      .join(" ");
+    textParts.push(pageText);
+  }
+  
+  return textParts.join("\n");
 }
 
 async function extractTextFromWord(buffer: Buffer): Promise<string> {
