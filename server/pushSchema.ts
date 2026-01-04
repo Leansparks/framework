@@ -343,6 +343,35 @@ async function pushSchema() {
         approved_by VARCHAR(255) REFERENCES profiles(id),
         created_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
+      
+      CREATE TABLE IF NOT EXISTS initiative_documents (
+        id VARCHAR(255) PRIMARY KEY DEFAULT gen_random_uuid(),
+        initiative_id VARCHAR(255) NOT NULL REFERENCES initiatives(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        document_type TEXT NOT NULL,
+        description TEXT,
+        file_path TEXT,
+        url TEXT,
+        status status NOT NULL DEFAULT 'NOT_STARTED',
+        owner TEXT,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    // Add new columns to existing tables (safe to run multiple times)
+    await client.query(`
+      DO $$ BEGIN
+        ALTER TABLE portfolios ADD COLUMN strategic_theme TEXT;
+      EXCEPTION
+        WHEN duplicate_column THEN null;
+      END $$;
+      
+      DO $$ BEGIN
+        ALTER TABLE portfolios ADD COLUMN governance_model TEXT;
+      EXCEPTION
+        WHEN duplicate_column THEN null;
+      END $$;
     `);
 
     console.log("Schema pushed successfully!");
