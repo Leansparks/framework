@@ -1038,5 +1038,329 @@ export async function registerRoutes(
     res.json({ configured: !!process.env.OPENAI_API_KEY });
   });
 
+  // Auto-Populate Initiative endpoint (Portfolio-Scoped)
+  app.post("/api/portfolio/:portfolioId/initiative/autopopulate", requireAdmin, async (req, res) => {
+    try {
+      const { portfolioId } = req.params;
+      
+      // Validate portfolio exists
+      const portfolio = await storage.getPortfolio(portfolioId);
+      if (!portfolio) {
+        return res.status(404).json({ 
+          error: "Portfolio not found. Initiatives must be created within a portfolio." 
+        });
+      }
+
+      // Check OpenAI key
+      if (!process.env.OPENAI_API_KEY) {
+        return res.status(400).json({ 
+          error: "OpenAI API key not configured. Please add your OPENAI_API_KEY in the Secrets tab." 
+        });
+      }
+
+      const {
+        initiative_name,
+        product_type,
+        clinical_domain,
+        current_phase,
+        completed_work,
+        pilot_details,
+        known_dependencies,
+        known_risks,
+        known_decisions,
+        target_outcomes,
+        free_text_notes,
+      } = req.body;
+
+      // Build the LLM prompt with portfolio context
+      const prompt = `You are a senior healthcare strategy advisor from a top-tier consulting firm.
+
+This initiative belongs to the following portfolio context:
+
+Portfolio name: ${portfolio.name}
+Strategic theme: ${portfolio.strategicTheme || "Not specified"}
+Governance model: ${portfolio.governanceModel || "Standard governance"}
+
+INITIATIVE CONTEXT:
+- Name: ${initiative_name || "To be confirmed"}
+- Product Type: ${product_type || "To be confirmed"}
+- Clinical Domain: ${clinical_domain || "To be confirmed"}
+- Current Phase: ${current_phase || "To be confirmed"}
+
+FACTUAL INPUTS:
+- Completed Work: ${completed_work || "None provided"}
+- Pilot Details: ${pilot_details || "None provided"}
+- Known Dependencies: ${known_dependencies || "None provided"}
+- Known Risks: ${known_risks || "None provided"}
+- Known Decisions: ${known_decisions || "None provided"}
+- Target Outcomes: ${target_outcomes || "None provided"}
+
+FREE NOTES:
+${free_text_notes || "None provided"}
+
+Structure the provided initiative context into a governance-ready initiative suitable for ministry-level review.
+
+Rules:
+- Neutral, factual tone
+- One idea per sentence
+- No sales or promotional language
+- Do not invent facts
+- Flag missing information as "To be confirmed"
+- Assume audit, legal, and executive scrutiny
+
+Generate:
+- Initiative Overview
+- Milestones
+- Gates
+- Risks
+- Decisions
+- Documents / Evidence
+- Dashboard signals
+
+Output strict JSON using this schema:
+{
+  "overview": {
+    "title": "",
+    "description": "",
+    "success_definition": ""
+  },
+  "milestones": [
+    {
+      "week_label": "",
+      "deliverable_name": "",
+      "notes": ""
+    }
+  ],
+  "gates": [
+    {
+      "gate_name": "",
+      "required_inputs": "",
+      "recommendation": ""
+    }
+  ],
+  "risks": [
+    {
+      "risk": "",
+      "likelihood": 1-5,
+      "impact": 1-5,
+      "mitigation": "",
+      "owner": ""
+    }
+  ],
+  "decisions": [
+    {
+      "decision_needed": "",
+      "options": "",
+      "recommendation": "",
+      "decision_owner": ""
+    }
+  ],
+  "documents": [
+    {
+      "title": "",
+      "document_type": "",
+      "description": "",
+      "status": "PENDING"
+    }
+  ],
+  "dashboard_signals": {
+    "initiative_rag": "GREEN | AMBER | RED",
+    "alerts": []
+  }
+}
+
+IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
+
+      const OpenAI = (await import("openai")).default;
+      const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          {
+            role: "system",
+            content: "You are a professional healthcare governance consultant. Always respond with valid JSON only, no markdown formatting.",
+          },
+          { role: "user", content: prompt },
+        ],
+        temperature: 0.7,
+        max_tokens: 4000,
+      });
+
+      const content = response.choices[0]?.message?.content || "{}";
+      const cleanedContent = content.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
+      
+      let generatedData;
+      try {
+        generatedData = JSON.parse(cleanedContent);
+      } catch (parseError) {
+        return res.status(500).json({ error: "Failed to parse AI response. Please try again." });
+      }
+
+      // Validate required structure
+      if (!generatedData.overview || !generatedData.dashboard_signals) {
+        return res.status(500).json({ error: "AI response did not conform to required schema. Please try again." });
+      }
+
+      // Return the generated draft with portfolio context for frontend review
+      res.json({
+        portfolioId,
+        portfolioName: portfolio.name,
+        inputContext: {
+          initiative_name,
+          product_type,
+          clinical_domain,
+          current_phase,
+        },
+        generated: generatedData,
+        meta: {
+          createdViaAutopopulate: true,
+          draftStatus: "PENDING_CONFIRMATION",
+        },
+      });
+    } catch (error) {
+      console.error("Auto-populate initiative failed:", error);
+      res.status(500).json({ error: "Failed to generate initiative draft. Please try again." });
+    }
+  });
+
+  // Confirm and save auto-populated initiative
+  app.post("/api/portfolio/:portfolioId/initiative/autopopulate/confirm", requireAdmin, async (req, res) => {
+    try {
+      const { portfolioId } = req.params;
+      
+      // Validate portfolio exists
+      const portfolio = await storage.getPortfolio(portfolioId);
+      if (!portfolio) {
+        return res.status(404).json({ 
+          error: "Portfolio not found. Initiatives must be created within a portfolio." 
+        });
+      }
+
+      const { overview, milestones, gates, risks, decisions, documents, dashboard_signals, inputContext } = req.body;
+
+      if (!overview?.title) {
+        return res.status(400).json({ error: "Initiative title is required." });
+      }
+
+      // Create initiative
+      const code = await storage.getNextInitiativeCode();
+      const initiative = await storage.createInitiative({
+        portfolioId,
+        code,
+        title: overview.title,
+        problem: overview.description || null,
+        expectedOutcomes: overview.success_definition || null,
+        stage: inputContext?.current_phase === "Discovery" ? "DISCOVERY" :
+               inputContext?.current_phase === "Pilot" ? "EXECUTION" :
+               inputContext?.current_phase === "Post-Pilot" ? "MONITORING" :
+               inputContext?.current_phase === "Evaluation" ? "PLANNING" : "DISCOVERY",
+        rag: dashboard_signals?.initiative_rag === "RED" ? "RED" :
+             dashboard_signals?.initiative_rag === "AMBER" ? "AMBER" : "GREEN",
+        priority: 3,
+        readiness: 1,
+        updatedBy: req.session.userId,
+      });
+
+      // Create milestones
+      if (milestones && Array.isArray(milestones)) {
+        for (const m of milestones) {
+          await storage.createMilestone({
+            initiativeId: initiative.id,
+            weekLabel: m.week_label || "TBD",
+            deliverableName: m.deliverable_name || "Untitled Deliverable",
+            notes: m.notes || null,
+            status: "NOT_STARTED",
+            rag: "GREEN",
+          });
+        }
+      }
+
+      // Create decision gates
+      if (gates && Array.isArray(gates)) {
+        for (const g of gates) {
+          await storage.createDecisionGate({
+            initiativeId: initiative.id,
+            gateName: g.gate_name || "Untitled Gate",
+            requiredInputs: g.required_inputs || null,
+            recommendation: g.recommendation || null,
+            decisionStatus: "PENDING",
+          });
+        }
+      }
+
+      // Create risks
+      if (risks && Array.isArray(risks)) {
+        for (const r of risks) {
+          const riskCode = await storage.getNextRiskCode();
+          await storage.createRisk({
+            portfolioId,
+            initiativeId: initiative.id,
+            code: riskCode,
+            risk: r.risk || "Untitled Risk",
+            likelihood: r.likelihood || 3,
+            impact: r.impact || 3,
+            mitigation: r.mitigation || null,
+            owner: r.owner || null,
+            status: "NOT_STARTED",
+            rag: "AMBER",
+            updatedBy: req.session.userId,
+          });
+        }
+      }
+
+      // Create decisions
+      if (decisions && Array.isArray(decisions)) {
+        for (const d of decisions) {
+          const decisionCode = await storage.getNextDecisionCode();
+          await storage.createDecision({
+            portfolioId,
+            initiativeId: initiative.id,
+            code: decisionCode,
+            decisionNeeded: d.decision_needed || "Untitled Decision",
+            options: d.options || null,
+            recommendation: d.recommendation || null,
+            decisionOwner: d.decision_owner || null,
+            status: "PENDING",
+            updatedBy: req.session.userId,
+          });
+        }
+      }
+
+      // Create documents
+      if (documents && Array.isArray(documents)) {
+        for (const doc of documents) {
+          await storage.createDocument({
+            initiativeId: initiative.id,
+            title: doc.title || "Untitled Document",
+            documentType: doc.document_type || null,
+            description: doc.description || null,
+            status: doc.status || "PENDING",
+          });
+        }
+      }
+
+      // Log audit event
+      await storage.createChangeLog({
+        entityType: "initiative",
+        entityId: initiative.id,
+        changeType: "STATUS_CHANGE",
+        previousValue: null,
+        newValue: "CREATED_VIA_AUTOPOPULATE",
+        reasonForChange: "Initiative created via auto-populate feature",
+        approvedBy: req.session.userId,
+      });
+
+      res.status(201).json({
+        success: true,
+        initiative,
+        message: "Initiative and all child records created successfully.",
+      });
+    } catch (error) {
+      console.error("Confirm auto-populated initiative failed:", error);
+      res.status(500).json({ error: "Failed to save initiative. Please try again." });
+    }
+  });
+
   return httpServer;
 }
