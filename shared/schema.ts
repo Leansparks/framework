@@ -48,6 +48,8 @@ export const portfolios = pgTable("portfolios", {
   objective: text("objective"),
   sponsor: text("sponsor"),
   timeframe: text("timeframe"),
+  strategicTheme: text("strategic_theme"),
+  governanceModel: text("governance_model"),
   status: statusEnum("status").notNull().default("NOT_STARTED"),
   rag: ragStatusEnum("rag").notNull().default("GREEN"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -307,6 +309,19 @@ export const changeLogs = pgTable("change_logs", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// Initiative Documents
+export const initiativeDocuments = pgTable("initiative_documents", {
+  id: varchar("id", { length: 255 }).primaryKey().default(sql`gen_random_uuid()`),
+  initiativeId: varchar("initiative_id", { length: 255 }).notNull().references(() => initiatives.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  documentType: text("document_type"),
+  description: text("description"),
+  url: text("url"),
+  status: text("status").notNull().default("PENDING"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
 // Relations
 export const profilesRelations = relations(profiles, ({ one, many }) => ({
   preferences: one(userPreferences, {
@@ -350,6 +365,14 @@ export const initiativesRelations = relations(initiatives, ({ one, many }) => ({
   dependencies: many(initiativeDependencies),
   decisionGates: many(decisionGates),
   assumptions: many(assumptions),
+  documents: many(initiativeDocuments),
+}));
+
+export const initiativeDocumentsRelations = relations(initiativeDocuments, ({ one }) => ({
+  initiative: one(initiatives, {
+    fields: [initiativeDocuments.initiativeId],
+    references: [initiatives.id],
+  }),
 }));
 
 export const evaluationsRelations = relations(evaluations, ({ one, many }) => ({
@@ -436,6 +459,7 @@ export const insertExportSchema = createInsertSchema(exports).omit({ id: true, c
 export const insertDecisionGateSchema = createInsertSchema(decisionGates).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertAssumptionSchema = createInsertSchema(assumptions).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertChangeLogSchema = createInsertSchema(changeLogs).omit({ id: true, createdAt: true });
+export const insertInitiativeDocumentSchema = createInsertSchema(initiativeDocuments).omit({ id: true, createdAt: true, updatedAt: true });
 
 // Types
 export type Profile = typeof profiles.$inferSelect;
@@ -478,6 +502,8 @@ export type Assumption = typeof assumptions.$inferSelect;
 export type InsertAssumption = z.infer<typeof insertAssumptionSchema>;
 export type ChangeLog = typeof changeLogs.$inferSelect;
 export type InsertChangeLog = z.infer<typeof insertChangeLogSchema>;
+export type InitiativeDocument = typeof initiativeDocuments.$inferSelect;
+export type InsertInitiativeDocument = z.infer<typeof insertInitiativeDocumentSchema>;
 
 // Login schema for authentication
 export const loginSchema = z.object({

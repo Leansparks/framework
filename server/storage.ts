@@ -4,6 +4,7 @@ import {
   profiles, userPreferences, portfolios, stakeholders, initiatives, initiativeDependencies,
   risks, decisions, milestones, evaluations, evaluationCandidates, criteriaTemplates,
   criteria, reviewers, scores, weeklySnapshots, exports, decisionGates, assumptions, changeLogs,
+  initiativeDocuments,
   type Profile, type InsertProfile, type UserPreferences, type InsertUserPreferences,
   type Portfolio, type InsertPortfolio, type Stakeholder, type InsertStakeholder,
   type Initiative, type InsertInitiative, type Risk, type InsertRisk,
@@ -13,6 +14,7 @@ import {
   type Reviewer, type InsertReviewer, type Score, type InsertScore,
   type WeeklySnapshot, type InsertWeeklySnapshot, type DecisionGate, type InsertDecisionGate,
   type Assumption, type InsertAssumption, type ChangeLog, type InsertChangeLog,
+  type InitiativeDocument, type InsertInitiativeDocument,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -135,6 +137,12 @@ export interface IStorage {
   // Change Logs
   getChangeLogsByEntity(entityType: string, entityId: string): Promise<ChangeLog[]>;
   createChangeLog(data: InsertChangeLog): Promise<ChangeLog>;
+  
+  // Initiative Documents
+  getDocumentsByInitiative(initiativeId: string): Promise<InitiativeDocument[]>;
+  createDocument(data: InsertInitiativeDocument): Promise<InitiativeDocument>;
+  updateDocument(id: string, data: Partial<InsertInitiativeDocument>): Promise<InitiativeDocument | undefined>;
+  deleteDocument(id: string): Promise<void>;
 }
 
 class DatabaseStorage implements IStorage {
@@ -578,6 +586,25 @@ class DatabaseStorage implements IStorage {
   async createChangeLog(data: InsertChangeLog): Promise<ChangeLog> {
     const [result] = await db.insert(changeLogs).values(data).returning();
     return result;
+  }
+
+  // Initiative Documents
+  async getDocumentsByInitiative(initiativeId: string): Promise<InitiativeDocument[]> {
+    return db.select().from(initiativeDocuments).where(eq(initiativeDocuments.initiativeId, initiativeId));
+  }
+
+  async createDocument(data: InsertInitiativeDocument): Promise<InitiativeDocument> {
+    const [result] = await db.insert(initiativeDocuments).values(data).returning();
+    return result;
+  }
+
+  async updateDocument(id: string, data: Partial<InsertInitiativeDocument>): Promise<InitiativeDocument | undefined> {
+    const [result] = await db.update(initiativeDocuments).set({ ...data, updatedAt: new Date() }).where(eq(initiativeDocuments.id, id)).returning();
+    return result;
+  }
+
+  async deleteDocument(id: string): Promise<void> {
+    await db.delete(initiativeDocuments).where(eq(initiativeDocuments.id, id));
   }
 }
 
