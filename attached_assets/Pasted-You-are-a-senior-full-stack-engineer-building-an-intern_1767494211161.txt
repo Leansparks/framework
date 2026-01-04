@@ -1,0 +1,296 @@
+You are a senior full-stack engineer building an internal portfolio governance application for healthcare consulting at ministry level.
+
+This system enforces a strict hierarchy:
+
+Portfolios contain Initiatives.
+Initiatives cannot exist outside a Portfolio.
+
+Your task is to implement an “Auto-Populate Initiative” feature that always creates an Initiative within an existing Portfolio, including all related governance artifacts.
+
+CORE GOVERNANCE RULE (DO NOT VIOLATE)
+
+An Initiative must always belong to a Portfolio
+
+Auto-populate cannot be accessed without a selected Portfolio
+
+Portfolio context is injected automatically and is not user-editable
+
+All generated records inherit the portfolio_id
+
+If this rule is violated, block the action with a governance-grade message.
+
+FEATURE OVERVIEW
+
+Create a feature called “Auto-Populate Initiative (Portfolio-Scoped)” that:
+
+Is launched from within a Portfolio
+
+Collects unstructured initiative context
+
+Calls an LLM to structure the data
+
+Presents a review/edit screen
+
+Saves the Initiative and all child records under the selected Portfolio
+
+FRONTEND REQUIREMENTS
+1️⃣ Entry Point (MANDATORY)
+
+Location:
+
+Portfolio → Initiatives → Add Initiative → Auto-Populate Initiative
+
+
+Do NOT expose this feature:
+
+Globally
+
+From dashboard
+
+Without an active portfolio context
+
+If no portfolio is selected, show:
+
+“Initiatives must be created within a portfolio.”
+
+2️⃣ Portfolio Context (AUTO-INJECTED)
+
+From the selected Portfolio, automatically pass to backend:
+
+portfolio_id
+
+portfolio_name
+
+portfolio_strategic_theme
+
+portfolio_governance_model (if available)
+
+These fields:
+
+Are NOT editable
+
+Are NOT shown in the form
+
+Are included in the LLM prompt as context only
+
+3️⃣ Input Form (Initiative-Level Only)
+
+Section: Initiative Context
+
+initiative_name (text)
+
+product_type (dropdown: AI / Device / Platform / Other)
+
+clinical_domain (text)
+
+current_phase (dropdown: Discovery / Pilot / Post-Pilot / Evaluation)
+
+Section: Factual Inputs
+
+completed_work (textarea)
+
+pilot_details (textarea)
+
+known_dependencies (textarea)
+
+known_risks (textarea)
+
+known_decisions (textarea)
+
+target_outcomes (textarea)
+
+Section: Free Notes
+
+free_text_notes (large textarea)
+
+Helper text:
+
+“Use rough notes or bullet points. Content will be structured before saving.”
+
+4️⃣ Generate Button
+
+Button label:
+
+Generate Initiative Draft
+
+On click:
+
+POST to /api/portfolio/{portfolio_id}/initiative/autopopulate
+
+Show loading state: “Structuring initiative within portfolio…”
+
+BACKEND REQUIREMENTS
+5️⃣ API Endpoint (PORTFOLIO-SCOPED)
+POST /api/portfolio/:portfolio_id/initiative/autopopulate
+
+
+Validate:
+
+portfolio exists
+
+user has access to portfolio
+
+role is admin or super_admin
+
+Reject if portfolio is missing.
+
+6️⃣ LLM PROMPT (SERVER-SIDE)
+
+Embed this prompt exactly:
+
+You are a senior healthcare strategy advisor from a top-tier consulting firm.
+
+This initiative belongs to the following portfolio context:
+
+Portfolio name: {{portfolio_name}}
+
+Strategic theme: {{portfolio_strategic_theme}}
+
+Governance model: {{portfolio_governance_model}}
+
+Structure the provided initiative context into a governance-ready initiative suitable for ministry-level review.
+
+Rules:
+
+Neutral, factual tone
+
+One idea per sentence
+
+No sales or promotional language
+
+Do not invent facts
+
+Flag missing information as “To be confirmed”
+
+Assume audit, legal, and executive scrutiny
+
+Generate:
+
+Initiative Overview
+
+Milestones
+
+Gates
+
+Risks
+
+Decisions
+
+Documents / Evidence
+
+Dashboard signals
+
+Output strict JSON using the schema provided.
+
+7️⃣ REQUIRED JSON SCHEMA
+{
+  "overview": {
+    "title": "",
+    "description": "",
+    "success_definition": ""
+  },
+  "milestones": [],
+  "gates": [],
+  "risks": [],
+  "decisions": [],
+  "documents": [],
+  "dashboard_signals": {
+    "initiative_rag": "Green | Amber | Red",
+    "alerts": []
+  }
+}
+
+
+Reject responses that do not conform.
+
+REVIEW & CONFIRM FLOW (CRITICAL)
+8️⃣ Review Screen
+
+Display generated content in editable tabs:
+
+Overview
+
+Milestones
+
+Gates
+
+Risks
+
+Decisions
+
+Documents
+
+Banner:
+
+“Draft generated for this portfolio. Review and confirm before saving.”
+
+User can:
+
+Edit
+
+Delete
+
+Add items manually
+
+9️⃣ Save Behavior (EXPLICIT CONFIRMATION)
+
+Only on clicking:
+
+Confirm & Save Initiative
+
+System must:
+
+Create Initiative with portfolio_id
+
+Create all child records linked to initiative
+
+Log audit event:
+initiative_created_via_autopopulate = true
+
+Never auto-save.
+
+SAFETY & GOVERNANCE CONSTRAINTS
+
+Never create an initiative without a portfolio
+
+Never auto-approve gates or decisions
+
+Never infer dates or commitments
+
+Never overwrite existing initiatives
+
+UX LANGUAGE (CONSULTING-GRADE)
+
+Use:
+
+“Draft”
+
+“Pending confirmation”
+
+“To be confirmed”
+
+“Governance review”
+
+Avoid:
+
+“AI decided”
+
+“Recommendation”
+
+“System suggests”
+
+DEFINITION OF DONE
+
+The system allows an advisor to:
+
+Start from a Portfolio
+
+Auto-structure an Initiative
+
+Review like a senior consultant
+
+Save clean, auditable governance artifacts
+
+WHY THIS MATTERS
+
+This feature enforces portfolio discipline and positions the tool as a governance system, not a task manager.
