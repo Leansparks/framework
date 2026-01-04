@@ -3,7 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation, useParams, Link } from "wouter";
 import { 
   ArrowLeft, Plus, FolderKanban, AlertTriangle, Clock, 
-  CheckCircle, FileText, History, Users, Edit, Trash2, Download, Loader2
+  CheckCircle, FileText, History, Users, Edit, Trash2, Download, Loader2, Sparkles
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -26,6 +26,7 @@ import { useRequireAuth } from "@/lib/auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { format } from "date-fns";
 import type { Portfolio, Initiative, Risk, Decision, Evaluation, WeeklySnapshot } from "@shared/schema";
+import { AutoPopulateInitiative } from "@/components/auto-populate-initiative";
 
 const initiativeSchema = z.object({
   title: z.string().min(1, "Title is required"),
@@ -50,6 +51,7 @@ export default function PortfolioDetailPage() {
   const { user } = useRequireAuth();
   const [, setLocation] = useLocation();
   const [isCreateInitiativeOpen, setIsCreateInitiativeOpen] = useState(false);
+  const [isAutoPopulateOpen, setIsAutoPopulateOpen] = useState(false);
   const { toast } = useToast();
 
   const isAdmin = user?.role === "SUPER_ADMIN" || user?.role === "ADMIN";
@@ -309,16 +311,38 @@ export default function PortfolioDetailPage() {
         </TabsList>
 
         <TabsContent value="initiatives" className="space-y-4">
-          <div className="flex justify-between items-center">
+          <div className="flex justify-between items-center flex-wrap gap-2">
             <h2 className="text-lg font-semibold">Initiatives</h2>
             {isAdmin && (
-              <Dialog open={isCreateInitiativeOpen} onOpenChange={setIsCreateInitiativeOpen}>
-                <DialogTrigger asChild>
-                  <Button data-testid="button-create-initiative">
-                    <Plus className="mr-2 h-4 w-4" />
-                    New Initiative
-                  </Button>
-                </DialogTrigger>
+              <div className="flex items-center gap-2 flex-wrap">
+                {openaiStatus?.configured && (
+                  <Dialog open={isAutoPopulateOpen} onOpenChange={setIsAutoPopulateOpen}>
+                    <DialogTrigger asChild>
+                      <Button variant="outline" data-testid="button-autopopulate-initiative">
+                        <Sparkles className="mr-2 h-4 w-4" />
+                        Auto-Populate
+                      </Button>
+                    </DialogTrigger>
+                    <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+                      <AutoPopulateInitiative
+                        portfolioId={id!}
+                        portfolioName={portfolio?.name || "Portfolio"}
+                        onClose={() => setIsAutoPopulateOpen(false)}
+                        onSuccess={() => {
+                          setIsAutoPopulateOpen(false);
+                          queryClient.invalidateQueries({ queryKey: ["/api/initiatives"] });
+                        }}
+                      />
+                    </DialogContent>
+                  </Dialog>
+                )}
+                <Dialog open={isCreateInitiativeOpen} onOpenChange={setIsCreateInitiativeOpen}>
+                  <DialogTrigger asChild>
+                    <Button data-testid="button-create-initiative">
+                      <Plus className="mr-2 h-4 w-4" />
+                      New Initiative
+                    </Button>
+                  </DialogTrigger>
                 <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
                   <DialogHeader>
                     <DialogTitle>Create Initiative</DialogTitle>
@@ -433,7 +457,8 @@ export default function PortfolioDetailPage() {
                     </form>
                   </Form>
                 </DialogContent>
-              </Dialog>
+                </Dialog>
+              </div>
             )}
           </div>
           <Card>
