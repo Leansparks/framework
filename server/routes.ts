@@ -1218,8 +1218,22 @@ IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
           draftStatus: "PENDING_CONFIRMATION",
         },
       });
-    } catch (error) {
+    } catch (error: any) {
       console.error("Auto-populate initiative failed:", error);
+      
+      // Check for specific OpenAI errors
+      if (error?.code === 'insufficient_quota' || error?.status === 429) {
+        return res.status(503).json({ 
+          error: "OpenAI API quota exceeded. Please check your OpenAI billing and add credits to continue using AI features." 
+        });
+      }
+      
+      if (error?.code === 'invalid_api_key' || error?.status === 401) {
+        return res.status(401).json({ 
+          error: "Invalid OpenAI API key. Please update your API key in the Secrets tab." 
+        });
+      }
+      
       res.status(500).json({ error: "Failed to generate initiative draft. Please try again." });
     }
   });
