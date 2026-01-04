@@ -20,10 +20,9 @@ export interface ExtractionResult {
 }
 
 async function extractTextFromPDF(buffer: Buffer): Promise<string> {
-  // Dynamic import for pdf-parse module
-  const pdfParseModule = await import("pdf-parse") as any;
-  const pdfParse = pdfParseModule.default || pdfParseModule;
-  const data = await pdfParse(buffer);
+  // Dynamic import for pdf-parse module - uses PDFParse named export
+  const { PDFParse } = await import("pdf-parse");
+  const data = await PDFParse(buffer);
   return data.text;
 }
 
