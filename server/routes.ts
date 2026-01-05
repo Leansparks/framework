@@ -1213,8 +1213,119 @@ IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
         return res.status(500).json({ error: "AI response did not conform to required schema. Please try again." });
       }
 
-      // Return the generated draft with portfolio context for frontend review
+      // Save as DRAFT initiative immediately so user can review slowly
+      const code = await storage.getNextInitiativeCode();
+      const initiative = await storage.createInitiative({
+        portfolioId,
+        code,
+        title: generatedData.overview.title || initiative_name || "Untitled Initiative",
+        problem: generatedData.overview.description || null,
+        expectedOutcomes: generatedData.overview.success_definition || null,
+        stage: current_phase === "Discovery" ? "DISCOVERY" :
+               current_phase === "Pilot" ? "EXECUTION" :
+               current_phase === "Post-Pilot" ? "MONITORING" :
+               current_phase === "Evaluation" ? "PLANNING" : "DISCOVERY",
+        rag: generatedData.dashboard_signals?.initiative_rag === "RED" ? "RED" :
+             generatedData.dashboard_signals?.initiative_rag === "AMBER" ? "AMBER" : "GREEN",
+        status: "DRAFT",
+        priority: 3,
+        readiness: 1,
+        updatedBy: req.session.userId,
+      });
+
+      // Create milestones
+      if (generatedData.milestones && Array.isArray(generatedData.milestones)) {
+        for (const m of generatedData.milestones) {
+          await storage.createMilestone({
+            initiativeId: initiative.id,
+            weekLabel: m.week_label || "TBD",
+            deliverableName: m.deliverable_name || "Untitled Deliverable",
+            notes: m.notes || null,
+            status: "NOT_STARTED",
+            rag: "GREEN",
+          });
+        }
+      }
+
+      // Create decision gates
+      if (generatedData.gates && Array.isArray(generatedData.gates)) {
+        for (const g of generatedData.gates) {
+          await storage.createDecisionGate({
+            initiativeId: initiative.id,
+            gateName: g.gate_name || "Untitled Gate",
+            requiredInputs: g.required_inputs || null,
+            recommendation: g.recommendation || null,
+            decisionStatus: "PENDING",
+          });
+        }
+      }
+
+      // Create risks
+      if (generatedData.risks && Array.isArray(generatedData.risks)) {
+        for (const r of generatedData.risks) {
+          const riskCode = await storage.getNextRiskCode();
+          await storage.createRisk({
+            portfolioId,
+            initiativeId: initiative.id,
+            code: riskCode,
+            risk: r.risk || "Untitled Risk",
+            likelihood: r.likelihood || 3,
+            impact: r.impact || 3,
+            mitigation: r.mitigation || null,
+            owner: r.owner || null,
+            status: "NOT_STARTED",
+            rag: "AMBER",
+            updatedBy: req.session.userId,
+          });
+        }
+      }
+
+      // Create decisions
+      if (generatedData.decisions && Array.isArray(generatedData.decisions)) {
+        for (const d of generatedData.decisions) {
+          const decisionCode = await storage.getNextDecisionCode();
+          await storage.createDecision({
+            portfolioId,
+            initiativeId: initiative.id,
+            code: decisionCode,
+            decisionNeeded: d.decision_needed || "Untitled Decision",
+            options: d.options || null,
+            recommendation: d.recommendation || null,
+            decisionOwner: d.decision_owner || null,
+            status: "PENDING",
+            updatedBy: req.session.userId,
+          });
+        }
+      }
+
+      // Create documents
+      if (generatedData.documents && Array.isArray(generatedData.documents)) {
+        for (const doc of generatedData.documents) {
+          await storage.createDocument({
+            initiativeId: initiative.id,
+            title: doc.title || "Untitled Document",
+            documentType: doc.document_type || null,
+            description: doc.description || null,
+            status: doc.status || "PENDING",
+          });
+        }
+      }
+
+      // Log audit event
+      await storage.createChangeLog({
+        entityType: "initiative",
+        entityId: initiative.id,
+        changeType: "STATUS_CHANGE",
+        previousValue: null,
+        newValue: "DRAFT_CREATED_VIA_AUTOPOPULATE",
+        reasonForChange: "Draft initiative created via auto-populate feature",
+        approvedBy: req.session.userId,
+      });
+
+      // Return the saved draft with ID for frontend review
       res.json({
+        success: true,
+        initiativeId: initiative.id,
         portfolioId,
         portfolioName: portfolio.name,
         inputContext: {
@@ -1226,7 +1337,7 @@ IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
         generated: generatedData,
         meta: {
           createdViaAutopopulate: true,
-          draftStatus: "PENDING_CONFIRMATION",
+          draftStatus: "DRAFT",
         },
       });
     } catch (error: any) {
@@ -1249,49 +1360,58 @@ IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
     }
   });
 
-  // Confirm and save auto-populated initiative
-  app.post("/api/portfolio/:portfolioId/initiative/autopopulate/confirm", requireAdmin, async (req, res) => {
+  // Confirm draft initiative - updates with edited data and changes status from DRAFT to ACTIVE
+  app.post("/api/portfolio/:portfolioId/initiative/:initiativeId/confirm", requireAdmin, async (req, res) => {
     try {
-      const { portfolioId } = req.params;
+      const { portfolioId, initiativeId } = req.params;
+      const { overview, milestones, gates, risks, decisions, documents } = req.body;
       
       // Validate portfolio exists
       const portfolio = await storage.getPortfolio(portfolioId);
       if (!portfolio) {
         return res.status(404).json({ 
-          error: "Portfolio not found. Initiatives must be created within a portfolio." 
+          error: "Portfolio not found." 
         });
       }
 
-      const { overview, milestones, gates, risks, decisions, documents, dashboard_signals, inputContext } = req.body;
-
-      if (!overview?.title) {
-        return res.status(400).json({ error: "Initiative title is required." });
+      // Get initiative and validate it's a draft
+      const initiative = await storage.getInitiative(initiativeId);
+      if (!initiative) {
+        return res.status(404).json({ error: "Initiative not found." });
+      }
+      
+      if (initiative.portfolioId !== portfolioId) {
+        return res.status(400).json({ error: "Initiative does not belong to this portfolio." });
+      }
+      
+      if (initiative.status !== "DRAFT") {
+        return res.status(400).json({ error: "Initiative is not a draft and cannot be confirmed." });
       }
 
-      // Create initiative
-      const code = await storage.getNextInitiativeCode();
-      const initiative = await storage.createInitiative({
-        portfolioId,
-        code,
-        title: overview.title,
-        problem: overview.description || null,
-        expectedOutcomes: overview.success_definition || null,
-        stage: inputContext?.current_phase === "Discovery" ? "DISCOVERY" :
-               inputContext?.current_phase === "Pilot" ? "EXECUTION" :
-               inputContext?.current_phase === "Post-Pilot" ? "MONITORING" :
-               inputContext?.current_phase === "Evaluation" ? "PLANNING" : "DISCOVERY",
-        rag: dashboard_signals?.initiative_rag === "RED" ? "RED" :
-             dashboard_signals?.initiative_rag === "AMBER" ? "AMBER" : "GREEN",
-        priority: 3,
-        readiness: 1,
+      // Update initiative with edited overview data and change status to ACTIVE
+      const updateData: any = {
+        status: "ACTIVE",
         updatedBy: req.session.userId,
-      });
+      };
+      
+      if (overview) {
+        if (overview.title) updateData.title = overview.title;
+        if (overview.description !== undefined) updateData.problem = overview.description;
+        if (overview.success_definition !== undefined) updateData.expectedOutcomes = overview.success_definition;
+      }
+      
+      const updatedInitiative = await storage.updateInitiative(initiativeId, updateData);
 
-      // Create milestones
+      // Delete and recreate child records with edited data
+      // Milestones
       if (milestones && Array.isArray(milestones)) {
+        const existingMilestones = await storage.getMilestonesByInitiative(initiativeId);
+        for (const m of existingMilestones) {
+          await storage.deleteMilestone(m.id);
+        }
         for (const m of milestones) {
           await storage.createMilestone({
-            initiativeId: initiative.id,
+            initiativeId,
             weekLabel: m.week_label || "TBD",
             deliverableName: m.deliverable_name || "Untitled Deliverable",
             notes: m.notes || null,
@@ -1301,11 +1421,15 @@ IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
         }
       }
 
-      // Create decision gates
+      // Decision Gates
       if (gates && Array.isArray(gates)) {
+        const existingGates = await storage.getDecisionGatesByInitiative(initiativeId);
+        for (const g of existingGates) {
+          await storage.deleteDecisionGate(g.id);
+        }
         for (const g of gates) {
           await storage.createDecisionGate({
-            initiativeId: initiative.id,
+            initiativeId,
             gateName: g.gate_name || "Untitled Gate",
             requiredInputs: g.required_inputs || null,
             recommendation: g.recommendation || null,
@@ -1314,13 +1438,17 @@ IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
         }
       }
 
-      // Create risks
+      // Risks
       if (risks && Array.isArray(risks)) {
+        const existingRisks = await storage.getRisksByInitiative(initiativeId);
+        for (const r of existingRisks) {
+          await storage.deleteRisk(r.id);
+        }
         for (const r of risks) {
           const riskCode = await storage.getNextRiskCode();
           await storage.createRisk({
             portfolioId,
-            initiativeId: initiative.id,
+            initiativeId,
             code: riskCode,
             risk: r.risk || "Untitled Risk",
             likelihood: r.likelihood || 3,
@@ -1334,13 +1462,17 @@ IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
         }
       }
 
-      // Create decisions
+      // Decisions
       if (decisions && Array.isArray(decisions)) {
+        const existingDecisions = await storage.getDecisionsByInitiative(initiativeId);
+        for (const d of existingDecisions) {
+          await storage.deleteDecision(d.id);
+        }
         for (const d of decisions) {
           const decisionCode = await storage.getNextDecisionCode();
           await storage.createDecision({
             portfolioId,
-            initiativeId: initiative.id,
+            initiativeId,
             code: decisionCode,
             decisionNeeded: d.decision_needed || "Untitled Decision",
             options: d.options || null,
@@ -1352,11 +1484,15 @@ IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
         }
       }
 
-      // Create documents
+      // Documents
       if (documents && Array.isArray(documents)) {
+        const existingDocs = await storage.getDocumentsByInitiative(initiativeId);
+        for (const doc of existingDocs) {
+          await storage.deleteDocument(doc.id);
+        }
         for (const doc of documents) {
           await storage.createDocument({
-            initiativeId: initiative.id,
+            initiativeId,
             title: doc.title || "Untitled Document",
             documentType: doc.document_type || null,
             description: doc.description || null,
@@ -1368,22 +1504,53 @@ IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
       // Log audit event
       await storage.createChangeLog({
         entityType: "initiative",
-        entityId: initiative.id,
+        entityId: initiativeId,
         changeType: "STATUS_CHANGE",
-        previousValue: null,
-        newValue: "CREATED_VIA_AUTOPOPULATE",
-        reasonForChange: "Initiative created via auto-populate feature",
+        previousValue: "DRAFT",
+        newValue: "ACTIVE",
+        reasonForChange: "Draft initiative confirmed and activated with user edits",
         approvedBy: req.session.userId,
       });
 
-      res.status(201).json({
+      res.status(200).json({
         success: true,
-        initiative,
-        message: "Initiative and all child records created successfully.",
+        initiative: updatedInitiative,
+        message: "Initiative confirmed and activated successfully.",
       });
     } catch (error) {
-      console.error("Confirm auto-populated initiative failed:", error);
-      res.status(500).json({ error: "Failed to save initiative. Please try again." });
+      console.error("Confirm initiative failed:", error);
+      res.status(500).json({ error: "Failed to confirm initiative. Please try again." });
+    }
+  });
+
+  // Delete draft initiative
+  app.delete("/api/portfolio/:portfolioId/initiative/:initiativeId/draft", requireAdmin, async (req, res) => {
+    try {
+      const { portfolioId, initiativeId } = req.params;
+      
+      // Get initiative and validate it's a draft
+      const initiative = await storage.getInitiative(initiativeId);
+      if (!initiative) {
+        return res.status(404).json({ error: "Initiative not found." });
+      }
+      
+      if (initiative.portfolioId !== portfolioId) {
+        return res.status(400).json({ error: "Initiative does not belong to this portfolio." });
+      }
+      
+      if (initiative.status !== "DRAFT") {
+        return res.status(400).json({ error: "Only draft initiatives can be deleted via this endpoint." });
+      }
+
+      await storage.deleteInitiative(initiativeId);
+
+      res.status(200).json({
+        success: true,
+        message: "Draft initiative deleted successfully.",
+      });
+    } catch (error) {
+      console.error("Delete draft initiative failed:", error);
+      res.status(500).json({ error: "Failed to delete draft. Please try again." });
     }
   });
 

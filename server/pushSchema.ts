@@ -374,6 +374,24 @@ async function pushSchema() {
       END $$;
     `);
 
+    // Add initiative_status enum
+    await client.query(`
+      DO $$ BEGIN
+        CREATE TYPE initiative_status AS ENUM ('DRAFT', 'ACTIVE');
+      EXCEPTION
+        WHEN duplicate_object THEN null;
+      END $$;
+    `);
+
+    // Add status column to initiatives table
+    await client.query(`
+      DO $$ BEGIN
+        ALTER TABLE initiatives ADD COLUMN status initiative_status NOT NULL DEFAULT 'ACTIVE';
+      EXCEPTION
+        WHEN duplicate_column THEN null;
+      END $$;
+    `);
+
     console.log("Schema pushed successfully!");
   } catch (error) {
     console.error("Error pushing schema:", error);

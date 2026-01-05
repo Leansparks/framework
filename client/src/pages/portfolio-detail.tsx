@@ -180,7 +180,12 @@ export default function PortfolioDetailPage() {
 
   const initiativeColumns: Column<Initiative>[] = [
     { key: "code", header: "Code", cell: (row) => <span className="font-mono text-xs">{row.code}</span> },
-    { key: "title", header: "Title", sortable: true, cell: (row) => <span className="font-medium">{row.title}</span> },
+    { key: "title", header: "Title", sortable: true, cell: (row) => (
+      <div className="flex items-center gap-2">
+        <span className="font-medium">{row.title}</span>
+        {row.status === "DRAFT" && <StatusBadge status="DRAFT" />}
+      </div>
+    ) },
     { key: "owner", header: "Owner", cell: (row) => row.owner || "-" },
     { key: "stage", header: "Stage", cell: (row) => <StatusBadge status={row.stage} /> },
     { key: "priority", header: "Priority", sortable: true, cell: (row) => <PriorityBadge priority={row.priority} /> },

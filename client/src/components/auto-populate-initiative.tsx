@@ -75,6 +75,8 @@ interface GeneratedData {
 }
 
 interface AutoPopulateResponse {
+  success: boolean;
+  initiativeId: string;
   portfolioId: string;
   portfolioName: string;
   inputContext: {
@@ -129,7 +131,8 @@ export function AutoPopulateInitiative({ portfolioId, portfolioName, onClose, on
       setGeneratedData(data);
       setEditedData(data.generated);
       setStep("review");
-      toast({ title: "Draft generated", description: "Review and edit the generated content before saving." });
+      queryClient.invalidateQueries({ queryKey: ["/api/initiatives"] });
+      toast({ title: "Draft saved", description: "Review the draft. You can close this and return later - the draft is saved in your initiatives list." });
     },
     onError: (error: Error) => {
       toast({ variant: "destructive", title: "Generation failed", description: error.message });
@@ -138,20 +141,26 @@ export function AutoPopulateInitiative({ portfolioId, portfolioName, onClose, on
 
   const confirmMutation = useMutation({
     mutationFn: async () => {
-      if (!editedData || !generatedData) return;
-      const response = await apiRequest("POST", `/api/portfolio/${portfolioId}/initiative/autopopulate/confirm`, {
-        ...editedData,
-        inputContext: generatedData.inputContext,
+      if (!generatedData?.initiativeId || !editedData) return;
+      const response = await apiRequest("POST", `/api/portfolio/${portfolioId}/initiative/${generatedData.initiativeId}/confirm`, {
+        overview: editedData.overview,
+        milestones: editedData.milestones,
+        gates: editedData.gates,
+        risks: editedData.risks,
+        decisions: editedData.decisions,
+        documents: editedData.documents,
       });
       return response.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/initiatives"] });
-      toast({ title: "Initiative created", description: "The initiative and all related records have been saved." });
+      queryClient.invalidateQueries({ queryKey: ["/api/risks"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/decisions"] });
+      toast({ title: "Initiative confirmed", description: "The draft has been activated and is now an official initiative." });
       onSuccess();
     },
     onError: (error: Error) => {
-      toast({ variant: "destructive", title: "Failed to save", description: error.message });
+      toast({ variant: "destructive", title: "Failed to confirm", description: error.message });
     },
   });
 

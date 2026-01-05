@@ -126,6 +126,7 @@ export interface IStorage {
   getDecisionGatesByEvaluation(evaluationId: string): Promise<DecisionGate[]>;
   createDecisionGate(data: InsertDecisionGate): Promise<DecisionGate>;
   updateDecisionGate(id: string, data: Partial<InsertDecisionGate>): Promise<DecisionGate | undefined>;
+  deleteDecisionGate(id: string): Promise<void>;
   
   // Assumptions
   getAssumptionsByPortfolio(portfolioId: string): Promise<Assumption[]>;
@@ -551,6 +552,10 @@ class DatabaseStorage implements IStorage {
   async updateDecisionGate(id: string, data: Partial<InsertDecisionGate>): Promise<DecisionGate | undefined> {
     const [result] = await db.update(decisionGates).set({ ...data, updatedAt: new Date() }).where(eq(decisionGates.id, id)).returning();
     return result;
+  }
+
+  async deleteDecisionGate(id: string): Promise<void> {
+    await db.delete(decisionGates).where(eq(decisionGates.id, id));
   }
 
   // Assumptions

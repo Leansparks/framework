@@ -15,6 +15,7 @@ export const exportTypeEnum = pgEnum("export_type", ["pdf", "docx", "xlsx"]);
 export const confidenceEnum = pgEnum("confidence", ["HIGH", "MEDIUM", "LOW"]);
 export const assumptionStatusEnum = pgEnum("assumption_status", ["UNVALIDATED", "VALIDATED", "INVALIDATED"]);
 export const changeTypeEnum = pgEnum("change_type", ["PRIORITY_CHANGE", "RAG_CHANGE", "SCOPE_CHANGE", "STATUS_CHANGE", "OWNER_CHANGE"]);
+export const initiativeStatusEnum = pgEnum("initiative_status", ["DRAFT", "ACTIVE"]);
 
 // Profiles (Users)
 export const profiles = pgTable("profiles", {
@@ -85,6 +86,7 @@ export const initiatives = pgTable("initiatives", {
   priority: integer("priority").notNull().default(3),
   readiness: integer("readiness").notNull().default(1),
   rag: ragStatusEnum("rag").notNull().default("GREEN"),
+  status: initiativeStatusEnum("status").notNull().default("ACTIVE"),
   startDate: timestamp("start_date"),
   dueDate: timestamp("due_date"),
   accountable: text("accountable"),
