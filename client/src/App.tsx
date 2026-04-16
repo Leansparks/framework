@@ -19,6 +19,14 @@ import EvaluationDetailPage from "@/pages/evaluation-detail";
 import PreferencesPage from "@/pages/preferences";
 import AdminUsersPage from "@/pages/admin-users";
 import SettingsTemplatesPage from "@/pages/settings-templates";
+import MeetingsPage from "@/pages/meetings";
+import MeetingEvaluatePage from "@/pages/meeting-evaluate";
+import MeetingNewPage from "@/pages/meeting-new";
+import MeetingDetailPage from "@/pages/meeting-detail";
+import MeetingTemplatesPage from "@/pages/meeting-templates";
+import MeetingTranscriptPage from "@/pages/meeting-transcript";
+import EngagementsPage from "@/pages/engagements";
+import EngagementDetailPage from "@/pages/engagement-detail";
 
 function ProtectedRoutes() {
   return (
@@ -29,6 +37,14 @@ function ProtectedRoutes() {
       <Route path="/initiatives/:id" component={InitiativeDetailPage} />
       <Route path="/evaluations" component={EvaluationsPage} />
       <Route path="/evaluations/:id" component={EvaluationDetailPage} />
+      <Route path="/meetings" component={MeetingsPage} />
+      <Route path="/meetings/evaluate" component={MeetingEvaluatePage} />
+      <Route path="/meetings/new" component={MeetingNewPage} />
+      <Route path="/meetings/templates" component={MeetingTemplatesPage} />
+      <Route path="/meetings/:id" component={MeetingDetailPage} />
+      <Route path="/meetings/:id/transcript" component={MeetingTranscriptPage} />
+      <Route path="/engagements" component={EngagementsPage} />
+      <Route path="/engagements/:id" component={EngagementDetailPage} />
       <Route path="/me/preferences" component={PreferencesPage} />
       <Route path="/admin/users" component={AdminUsersPage} />
       <Route path="/settings/templates" component={SettingsTemplatesPage} />

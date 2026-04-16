@@ -1,0 +1,663 @@
+You are a principal product engineer extending an existing Next.js web app called Portfolio Governance Framework (LeanSparks). The app already has:
+
+Command Center dashboard with KPI cards + “This Week’s Advisory Focus” + “Weekly Snapshot”
+
+Portfolios list + Portfolio detail page
+
+Initiative detail page with tabs: Governance, Risks, Decisions, Milestones, Gates, Assumptions, Evaluations, History
+
+Admin: Users, Templates
+
+Your job is to add a parallel module called Engagements for managing client consulting engagements and powering a Client Ops Agent that runs daily/weekly/session workflows.
+
+This is NOT a new app. Extend the existing UX and patterns.
+
+AI REQUIREMENT
+
+All AI work must use ChatGPT API (OpenAI). No other AI providers.
+
+1) Product Outcome
+
+The Engagements module must enable:
+
+A single source-of-truth page per client engagement
+
+Daily portfolio sweep across engagements (exceptions + health)
+
+Weekly client status update drafts stored as Snapshots
+
+Trainer briefs generated for upcoming sessions
+
+Feedback/NPS tracking and recovery triggers
+
+Escalations when thresholds are crossed (create a Decision + internal brief)
+
+2) Navigation / IA (must match existing app style)
+
+Add to left nav (between Evaluations and Administration):
+
+Engagements
+
+Keep existing modules unchanged.
+
+3) Core Concept Mapping (for consistency)
+
+Portfolio Governance remains for internal portfolios & initiatives
+
+Engagements is for client delivery ops
+
+Engagements should reuse the same “governance primitives” and UI patterns:
+
+Risks, Decisions, Milestones, Gates, Snapshots, History
+And introduce delivery-specific objects:
+
+Sessions
+
+Deliverables
+
+Action Items
+
+Feedback/NPS
+
+Comms Log
+
+Agent Runs
+
+4) Data Model (Prisma + Postgres)
+
+Implement new tables (do not alter existing portfolio tables unless necessary for reuse).
+
+4.1 Engagement
+
+id (uuid)
+
+code (e.g., ENG-001)
+
+name (client name or engagement name)
+
+objective (text)
+
+sponsor_name (text)
+
+sponsor_email (text nullable)
+
+timeframe_year (int nullable) OR start_date/end_date (preferred)
+
+status (enum: Active, Paused, Closed)
+
+rag (enum: Green, Amber, Red)
+
+health_reason (text)
+
+internal_owner_user_id (FK Users)
+
+created_at, updated_at, last_sweep_at, last_weekly_snapshot_at
+
+4.2 EngagementRACI (optional or reuse existing pattern)
+
+id
+
+engagement_id
+
+accountable (text)
+
+responsible (text)
+
+consulted (text)
+
+informed (text)
+
+4.3 EngagementMilestone (reuse your Milestones pattern but scoped to Engagement)
+
+id, engagement_id
+
+title, description
+
+target_date
+
+status (NotStarted/InProgress/AtRisk/Done)
+
+owner_name (text)
+
+notes
+
+4.4 EngagementGate (reuse Gates pattern)
+
+id, engagement_id
+
+name
+
+status (NotStarted/Met/Blocked)
+
+criteria (text)
+
+evidence_link (url nullable)
+
+4.5 EngagementRisk (reuse existing risk structure)
+
+id, engagement_id
+
+code (RSK-###)
+
+description
+
+likelihood (1–5)
+
+impact (1–5)
+
+severity (computed or stored int)
+
+mitigation (text nullable)
+
+owner (text)
+
+rag (Green/Amber/Red)
+
+red_line (bool)
+
+created_at, updated_at
+
+4.6 EngagementDecision (reuse decisions structure)
+
+id, engagement_id
+
+title
+
+description
+
+decision_type (Client | Internal | Exec)
+
+due_date
+
+status (Open/Decided/Deferred)
+
+owner (text)
+
+notes
+
+created_at, updated_at
+
+4.7 EngagementDeliverable (NEW)
+
+id, engagement_id
+
+deliverable_name
+
+sow_scope_item_ref (text nullable)
+
+acceptance_criteria (text nullable)
+
+owner (text)
+
+due_date
+
+status (NotStarted/InProgress/ReadyForReview/Sent/Accepted)
+
+artifact_link (url nullable)
+
+qa_status (NotStarted/Passed/Failed)
+
+qa_notes (text nullable)
+
+created_at, updated_at
+
+4.8 EngagementSession (NEW)
+
+id, engagement_id
+
+title
+
+objective (text)
+
+start_time, end_time
+
+trainer_user_id (nullable FK Users)
+
+trainer_name (text nullable)
+
+agenda_link (url nullable)
+
+notes_link (url nullable)
+
+attendance (json nullable)
+
+status (Scheduled/Completed/Canceled)
+
+created_at, updated_at
+
+4.9 EngagementActionItem (NEW)
+
+id, engagement_id
+
+title
+
+description (text nullable)
+
+owner_type (Client/Internal/Unknown)
+
+owner_name (text nullable)
+
+due_date
+
+status (Todo/Doing/Blocked/Done)
+
+blocker_reason (text nullable)
+
+linked_deliverable_id (nullable)
+
+linked_session_id (nullable)
+
+last_nudged_at (nullable)
+
+created_at, updated_at
+
+4.10 EngagementFeedback (NEW)
+
+id, engagement_id
+
+session_id (nullable)
+
+collected_at
+
+nps_score (0–10 nullable)
+
+theme_tags (json array nullable)
+
+snippet (text nullable)
+
+action_required (bool default false)
+
+recovery_status (New/InProgress/Resolved)
+
+4.11 EngagementCommsLog (NEW)
+
+id, engagement_id
+
+channel (Email/Slack/Other)
+
+sent_at
+
+subject (text nullable)
+
+summary (text)
+
+decisions (json array nullable)
+
+asks (json array nullable: ask, owner, due_date)
+
+source_link (url nullable)
+
+4.12 EngagementSnapshot (NEW, reuse snapshot concept)
+
+id, engagement_id
+
+week_start_date
+
+week_end_date
+
+type (ClientWeeklyUpdate | InternalOpsSnapshot)
+
+content_json (json) // store structured sections + links
+
+generated_by (AI | Human)
+
+created_at
+
+4.13 AgentRun (NEW)
+
+id
+
+run_type (DailySweep/WeeklyUpdate/TrainerBrief/SessionClose)
+
+engagement_id (nullable, since some runs are global)
+
+started_at, finished_at
+
+status (Success/Partial/Failure)
+
+output_summary (text)
+
+errors_json (json nullable)
+
+5) Engagements UI (must mirror existing UI patterns)
+5.1 Engagements List Page
+
+Route: /engagements
+
+Same layout as Portfolios list: search bar + table + “New Engagement”
+Table columns:
+
+Engagement Name / Sponsor
+
+Objective (truncate)
+
+Timeframe
+
+Status
+
+RAG
+
+Last Updated
+
+Actions (view/edit/delete)
+
+5.2 Engagement Detail Page
+
+Route: /engagements/:id
+Header:
+
+Engagement name + rag pill + status dropdown + “Generate Report” button (same style as initiative page)
+KPI cards (like portfolio detail):
+
+Deliverables count
+
+High risks count
+
+Open decisions count
+
+Upcoming sessions (next 14 days)
+Tabs (match your existing tab component style):
+
+Overview
+
+Deliverables
+
+Sessions
+
+Action Items
+
+Risks
+
+Decisions
+
+Milestones
+
+Gates
+
+Feedback / NPS
+
+Snapshots
+
+Comms Log
+
+History
+
+Each tab uses the same table styling as your initiatives/risk registers.
+
+5.3 Command Center Enhancements (top dashboard)
+
+Add a toggle at top: View: Portfolios | Engagements | All
+When Engagements or All is selected, show additional cards:
+
+Weekly Updates Due (engagements with no snapshot in last 7 days)
+
+Sessions Next 7 Days
+
+Missing Feedback (completed sessions without feedback within 24h)
+
+Overdue Action Items
+Also include:
+
+Red Engagements count
+
+Red-line risks across engagements
+
+Update “This Week’s Advisory Focus” to include top 3 items across the selected view:
+
+highest severity risks
+
+decisions due within 14 days
+
+engagements with red status
+
+missing feedback
+
+6) Deterministic Rules Engine (NO AI for scoring)
+
+Implement deterministic engagement health rules:
+
+Green if ALL:
+
+No milestone with target_date within 14 days that is AtRisk
+
+<10% action items overdue
+
+No open decisions overdue
+
+No NPS <7 in last 30 days
+
+Amber if ANY:
+
+AtRisk milestone within 14 days
+
+10–25% overdue action items
+
+open decisions due within 7 days
+
+NPS 7–8 OR negative feedback tags present
+
+Red if ANY:
+
+AtRisk milestone within 7 days OR missed milestone
+
+25% action items overdue OR blocked >7 days
+
+NPS <7 OR “dissatisfied” tag
+
+session canceled within 72h with no recovery action item
+
+Always compute and store rag + health_reason (template-based).
+
+7) Agent Orchestrator (Jobs + Triggers)
+
+Implement an “Agent Orchestrator” service with job endpoints + scheduler.
+
+7.1 Daily Sweep (scheduled)
+
+For each active engagement:
+
+recompute rag + health_reason
+
+detect exceptions:
+
+overdue action items
+
+deliverables due in 7 days not ready
+
+decisions due in 14 days
+
+sessions in 7 days missing agenda/objective/trainer
+
+completed sessions missing notes or feedback
+
+create nudges as Action Items (if missing) OR update last_nudged_at
+
+if red triggers: auto-create an EngagementDecision (decision_type=Internal/Exec) labeled “Escalation required” with due date = today+1
+
+Log AgentRun.
+
+7.2 Weekly Update Draft (scheduled)
+
+For each active engagement:
+
+if no ClientWeeklyUpdate snapshot in last 7 days:
+
+call ChatGPT API to generate a weekly email draft + structured sections
+
+store as EngagementSnapshot type=ClientWeeklyUpdate with content_json
+
+also append a CommsLog record with channel=Email and subject/body summary as draft (mark as draft in UI)
+
+7.3 Trainer Briefs (scheduled daily)
+
+For sessions in next 7 days:
+
+call ChatGPT API to generate a trainer brief JSON
+
+store it in Session as attached brief JSON (or create a new table SessionBrief)
+
+show “Trainer Brief” link/button in Session Detail
+
+7.4 Session Close (event)
+
+When session status set to Completed:
+
+create feedback request placeholder (EngagementFeedback with action_required=false)
+
+call ChatGPT API to draft recap email + action items (if notes exist)
+
+create EngagementActionItems from extracted actions (owner_type + due_date unknown allowed)
+
+store recap draft in CommsLog (draft)
+
+All job runs must be visible in Agent Runs page.
+
+8) ChatGPT API Implementation (strict JSON I/O)
+
+Use the following approach:
+
+system prompt: fixed
+
+user prompt: task-specific
+
+input: structured JSON from DB
+
+output: strict JSON validated server-side
+
+retry once if invalid schema
+
+Implement these templates exactly:
+
+8.1 Weekly Update Output Schema
+
+Return JSON keys:
+
+email_subject
+
+email_body
+
+sections: progress[], next[], risks_blockers[], asks[], upcoming_sessions[]
+
+links[]
+
+missing_items[]
+
+follow_up_tasks_suggestions[]
+
+8.2 Trainer Brief Output Schema
+
+Return JSON keys:
+
+brief_title
+
+session_summary { client_name, session_datetime_iso, trainer_name, objective }
+
+recommended_agenda[]
+
+client_context[]
+
+recent_decisions[]
+
+known_risks_watchouts[]
+
+prep_requests[]
+
+links[]
+
+missing_items[]
+
+8.3 Session Recap Output Schema
+
+Return JSON keys:
+
+email_subject
+
+email_body
+
+recap { what_we_covered[], decisions[], action_items[{action, owner, due_date_iso}], next_session{datetime_iso, objective} }
+
+follow_up_tasks_to_create[]
+
+links[]
+
+missing_items[]
+
+Do NOT allow AI to:
+
+compute rag
+
+approve scope changes
+
+change dates/owners automatically
+
+9) Report Generation
+
+The “Generate Report” button on Engagement Detail must export a PDF-like report page (MVP can be printable HTML) containing:
+
+engagement overview
+
+deliverables table
+
+risks (top 5 by severity)
+
+decisions (open)
+
+upcoming sessions
+
+last snapshot (weekly update)
+
+action items (overdue)
+
+10) Admin / Templates Enhancements
+
+In Templates, add new template types:
+
+Weekly Update
+
+Trainer Brief
+
+Session Recap
+
+Escalation Brief
+
+Store template text + JSON schema references so prompts can evolve without code changes.
+
+11) Seed Data / Demo
+
+Create 3 sample engagements:
+
+Green (steady)
+
+Amber (some overdue action items)
+
+Red (low NPS + at-risk milestone)
+
+Ensure the Command Center “Engagements view” shows meaningful data.
+
+12) What NOT to Build
+
+Do not rename existing Portfolio objects.
+
+Do not merge Engagements into Portfolios.
+
+Do not create a generic task management system beyond Action Items.
+
+Do not auto-send emails by default (draft only unless explicitly toggled on).
+
+Do not use AI for scoring or approvals.
+
+13) Acceptance Tests
+
+Engagements list + create + detail works
+
+Daily sweep recomputes rag correctly and creates exceptions
+
+Weekly update draft snapshot generates and appears in Snapshots + Comms Log draft
+
+Upcoming sessions generate trainer briefs
+
+Completing a session triggers recap + action items + feedback placeholder
+
+Command Center toggle shows engagement KPIs
+
+Agent Runs page shows run history and any errors

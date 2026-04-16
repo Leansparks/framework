@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation, useParams } from "wouter";
 import { ArrowLeft, Plus, Users, FileText, BarChart3, Download, Edit, Trash2 } from "lucide-react";
@@ -45,6 +45,19 @@ const reviewerSchema = z.object({
   email: z.string().email().optional().or(z.literal("")),
 });
 
+const CANDIDATE_CATEGORIES = [
+  "Software",
+  "Hardware",
+  "SaaS",
+  "Services",
+  "Medical Devices",
+  "Diagnostic",
+  "Pharmaceuticals",
+  "Equipment",
+  "Consulting",
+  "Other",
+] as const;
+
 export default function EvaluationDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useRequireAuth();
@@ -52,6 +65,9 @@ export default function EvaluationDetailPage() {
   const [isAddCandidateOpen, setIsAddCandidateOpen] = useState(false);
   const [isAddCriteriaOpen, setIsAddCriteriaOpen] = useState(false);
   const [isAddReviewerOpen, setIsAddReviewerOpen] = useState(false);
+  const [editingCandidate, setEditingCandidate] = useState<EvaluationCandidate | null>(null);
+  const [editingCriteria, setEditingCriteria] = useState<Criteria | null>(null);
+  const [editingReviewer, setEditingReviewer] = useState<Reviewer | null>(null);
   const [selectedCandidate, setSelectedCandidate] = useState<string | null>(null);
   const [selectedReviewer, setSelectedReviewer] = useState<string | null>(null);
   const { toast } = useToast();
@@ -169,6 +185,78 @@ export default function EvaluationDetailPage() {
     },
   });
 
+  const updateCandidateMutation = useMutation({
+    mutationFn: async ({ candidateId, data }: { candidateId: string; data: z.infer<typeof candidateSchema> }) => {
+      const response = await apiRequest("PATCH", `/api/candidates/${candidateId}`, data);
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/evaluations", id, "candidates"] });
+      setEditingCandidate(null);
+      toast({ title: "Candidate updated successfully" });
+    },
+    onError: () => toast({ variant: "destructive", title: "Failed to update candidate" }),
+  });
+
+  const deleteCandidateMutation = useMutation({
+    mutationFn: async (candidateId: string) => {
+      await apiRequest("DELETE", `/api/candidates/${candidateId}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/evaluations", id, "candidates"] });
+      toast({ title: "Candidate deleted" });
+    },
+    onError: () => toast({ variant: "destructive", title: "Failed to delete candidate" }),
+  });
+
+  const updateCriteriaMutation = useMutation({
+    mutationFn: async ({ criteriaId, data }: { criteriaId: string; data: z.infer<typeof criteriaSchema> }) => {
+      const response = await apiRequest("PATCH", `/api/criteria/${criteriaId}`, data);
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/evaluations", id, "criteria"] });
+      setEditingCriteria(null);
+      toast({ title: "Criteria updated successfully" });
+    },
+    onError: () => toast({ variant: "destructive", title: "Failed to update criteria" }),
+  });
+
+  const deleteCriteriaMutation = useMutation({
+    mutationFn: async (criteriaId: string) => {
+      await apiRequest("DELETE", `/api/criteria/${criteriaId}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/evaluations", id, "criteria"] });
+      toast({ title: "Criteria deleted" });
+    },
+    onError: () => toast({ variant: "destructive", title: "Failed to delete criteria" }),
+  });
+
+  const updateReviewerMutation = useMutation({
+    mutationFn: async ({ reviewerId, data }: { reviewerId: string; data: z.infer<typeof reviewerSchema> }) => {
+      const response = await apiRequest("PATCH", `/api/reviewers/${reviewerId}`, data);
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/evaluations", id, "reviewers"] });
+      setEditingReviewer(null);
+      toast({ title: "Reviewer updated successfully" });
+    },
+    onError: () => toast({ variant: "destructive", title: "Failed to update reviewer" }),
+  });
+
+  const deleteReviewerMutation = useMutation({
+    mutationFn: async (reviewerId: string) => {
+      await apiRequest("DELETE", `/api/reviewers/${reviewerId}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/evaluations", id, "reviewers"] });
+      toast({ title: "Reviewer deleted" });
+    },
+    onError: () => toast({ variant: "destructive", title: "Failed to delete reviewer" }),
+  });
+
   const saveScoreMutation = useMutation({
     mutationFn: async (data: { candidateId: string; criteriaId: string; reviewerId: string; score: number; rationale?: string }) => {
       const response = await apiRequest("POST", "/api/scores", data);
@@ -220,7 +308,7 @@ export default function EvaluationDetailPage() {
       <div className="p-8">
         <Card><CardContent className="py-16 text-center">
           <p className="text-muted-foreground">Evaluation not found</p>
-          <Button variant="link" onClick={() => setLocation("/evaluations")}>Back to Evaluations</Button>
+          <Button variant="ghost" onClick={() => setLocation("/evaluations")}>Back to Evaluations</Button>
         </CardContent></Card>
       </div>
     );
@@ -293,7 +381,21 @@ export default function EvaluationDetailPage() {
                       )} />
                       <div className="grid grid-cols-2 gap-4">
                         <FormField control={candidateForm.control} name="category" render={({ field }) => (
-                          <FormItem><FormLabel>Category</FormLabel><FormControl><Input {...field} /></FormControl></FormItem>
+                          <FormItem>
+                            <FormLabel>Category</FormLabel>
+                            <Select onValueChange={field.onChange} value={field.value || ""}>
+                              <FormControl>
+                                <SelectTrigger data-testid="select-candidate-category">
+                                  <SelectValue placeholder="Select category" />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                {CANDIDATE_CATEGORIES.map((cat) => (
+                                  <SelectItem key={cat} value={cat}>{cat}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </FormItem>
                         )} />
                         <FormField control={candidateForm.control} name="region" render={({ field }) => (
                           <FormItem><FormLabel>Region</FormLabel><FormControl><Input {...field} /></FormControl></FormItem>
@@ -315,9 +417,21 @@ export default function EvaluationDetailPage() {
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {candidates?.map((c) => (
               <Card key={c.id} className="hover-elevate">
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-base">{c.vendorName}</CardTitle>
-                  {c.productName && <CardDescription>{c.productName}</CardDescription>}
+                <CardHeader className="pb-2 flex flex-row items-start justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-base">{c.vendorName}</CardTitle>
+                    {c.productName && <CardDescription>{c.productName}</CardDescription>}
+                  </div>
+                  {isAdmin && (
+                    <div className="flex gap-1">
+                      <Button size="icon" variant="ghost" onClick={() => setEditingCandidate(c)} data-testid={`button-edit-candidate-${c.id}`}>
+                        <Edit className="h-4 w-4" />
+                      </Button>
+                      <Button size="icon" variant="ghost" onClick={() => deleteCandidateMutation.mutate(c.id)} data-testid={`button-delete-candidate-${c.id}`}>
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  )}
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-1 text-sm">
@@ -333,6 +447,20 @@ export default function EvaluationDetailPage() {
             ))}
             {(!candidates || candidates.length === 0) && <p className="text-muted-foreground col-span-full text-center py-8">No candidates added yet</p>}
           </div>
+
+          <Dialog open={!!editingCandidate} onOpenChange={(open) => !open && setEditingCandidate(null)}>
+            <DialogContent>
+              <DialogHeader><DialogTitle>Edit Candidate</DialogTitle></DialogHeader>
+              {editingCandidate && (
+                <EditCandidateForm 
+                  candidate={editingCandidate} 
+                  onSubmit={(data) => updateCandidateMutation.mutate({ candidateId: editingCandidate.id, data })}
+                  onCancel={() => setEditingCandidate(null)}
+                  isPending={updateCandidateMutation.isPending}
+                />
+              )}
+            </DialogContent>
+          </Dialog>
         </TabsContent>
 
         <TabsContent value="criteria" className="space-y-4">
@@ -390,10 +518,38 @@ export default function EvaluationDetailPage() {
                 { key: "name", header: "Criteria", cell: (r) => <span className="font-medium">{r.name}</span> },
                 { key: "category", header: "Category", cell: (r) => r.category || "-" },
                 { key: "weight", header: "Weight", cell: (r) => <Badge variant="outline">{r.weight}</Badge> },
-              ]}
+                ...(isAdmin ? [{
+                  key: "actions" as const,
+                  header: "Actions",
+                  cell: (r: Criteria) => (
+                    <div className="flex gap-1">
+                      <Button size="icon" variant="ghost" onClick={() => setEditingCriteria(r)} data-testid={`button-edit-criteria-${r.id}`}>
+                        <Edit className="h-4 w-4" />
+                      </Button>
+                      <Button size="icon" variant="ghost" onClick={() => deleteCriteriaMutation.mutate(r.id)} data-testid={`button-delete-criteria-${r.id}`}>
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ),
+                }] : []),
+              ] as Column<Criteria>[]}
               emptyMessage="No criteria defined. Use a template or add criteria manually."
             />
           </CardContent></Card>
+
+          <Dialog open={!!editingCriteria} onOpenChange={(open) => !open && setEditingCriteria(null)}>
+            <DialogContent>
+              <DialogHeader><DialogTitle>Edit Criteria</DialogTitle></DialogHeader>
+              {editingCriteria && (
+                <EditCriteriaForm 
+                  criteria={editingCriteria} 
+                  onSubmit={(data) => updateCriteriaMutation.mutate({ criteriaId: editingCriteria.id, data })}
+                  onCancel={() => setEditingCriteria(null)}
+                  isPending={updateCriteriaMutation.isPending}
+                />
+              )}
+            </DialogContent>
+          </Dialog>
         </TabsContent>
 
         <TabsContent value="reviewers" className="space-y-4">
@@ -434,21 +590,47 @@ export default function EvaluationDetailPage() {
             {reviewers?.map((r) => (
               <Card key={r.id} className={`cursor-pointer hover-elevate ${selectedReviewer === r.id ? "ring-2 ring-primary" : ""}`} onClick={() => setSelectedReviewer(selectedReviewer === r.id ? null : r.id)}>
                 <CardContent className="pt-6">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-primary font-semibold">
-                      {r.name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2)}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-primary font-semibold">
+                        {r.name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2)}
+                      </div>
+                      <div>
+                        <p className="font-medium">{r.name}</p>
+                        {r.title && <p className="text-xs text-muted-foreground">{r.title}</p>}
+                        {r.department && <p className="text-xs text-muted-foreground">{r.department}</p>}
+                      </div>
                     </div>
-                    <div>
-                      <p className="font-medium">{r.name}</p>
-                      {r.title && <p className="text-xs text-muted-foreground">{r.title}</p>}
-                      {r.department && <p className="text-xs text-muted-foreground">{r.department}</p>}
-                    </div>
+                    {isAdmin && (
+                      <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
+                        <Button size="icon" variant="ghost" onClick={() => setEditingReviewer(r)} data-testid={`button-edit-reviewer-${r.id}`}>
+                          <Edit className="h-4 w-4" />
+                        </Button>
+                        <Button size="icon" variant="ghost" onClick={() => deleteReviewerMutation.mutate(r.id)} data-testid={`button-delete-reviewer-${r.id}`}>
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 </CardContent>
               </Card>
             ))}
             {(!reviewers || reviewers.length === 0) && <p className="text-muted-foreground col-span-full text-center py-8">No reviewers assigned</p>}
           </div>
+
+          <Dialog open={!!editingReviewer} onOpenChange={(open) => !open && setEditingReviewer(null)}>
+            <DialogContent>
+              <DialogHeader><DialogTitle>Edit Reviewer</DialogTitle></DialogHeader>
+              {editingReviewer && (
+                <EditReviewerForm 
+                  reviewer={editingReviewer} 
+                  onSubmit={(data) => updateReviewerMutation.mutate({ reviewerId: editingReviewer.id, data })}
+                  onCancel={() => setEditingReviewer(null)}
+                  isPending={updateReviewerMutation.isPending}
+                />
+              )}
+            </DialogContent>
+          </Dialog>
         </TabsContent>
 
         <TabsContent value="scoring" className="space-y-4">
@@ -562,5 +744,168 @@ export default function EvaluationDetailPage() {
         </TabsContent>
       </Tabs>
     </div>
+  );
+}
+
+function EditCandidateForm({ candidate, onSubmit, onCancel, isPending }: { 
+  candidate: EvaluationCandidate; 
+  onSubmit: (data: z.infer<typeof candidateSchema>) => void; 
+  onCancel: () => void;
+  isPending: boolean;
+}) {
+  const form = useForm({ 
+    resolver: zodResolver(candidateSchema), 
+    defaultValues: { 
+      vendorName: candidate.vendorName, 
+      productName: candidate.productName || "", 
+      category: candidate.category || "", 
+      region: candidate.region || "",
+      website: candidate.website || "",
+      notes: candidate.notes || "",
+    } 
+  });
+  useEffect(() => {
+    form.reset({
+      vendorName: candidate.vendorName,
+      productName: candidate.productName || "",
+      category: candidate.category || "",
+      region: candidate.region || "",
+      website: candidate.website || "",
+      notes: candidate.notes || "",
+    });
+  }, [candidate.id, form]);
+  return (
+    <Form {...form}>
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+        <FormField control={form.control} name="vendorName" render={({ field }) => (
+          <FormItem><FormLabel>Vendor Name</FormLabel><FormControl><Input {...field} /></FormControl><FormMessage /></FormItem>
+        )} />
+        <FormField control={form.control} name="productName" render={({ field }) => (
+          <FormItem><FormLabel>Product Name</FormLabel><FormControl><Input {...field} /></FormControl></FormItem>
+        )} />
+        <div className="grid grid-cols-2 gap-4">
+          <FormField control={form.control} name="category" render={({ field }) => (
+            <FormItem>
+              <FormLabel>Category</FormLabel>
+              <Select onValueChange={field.onChange} value={field.value || ""}>
+                <FormControl>
+                  <SelectTrigger data-testid="select-edit-candidate-category">
+                    <SelectValue placeholder="Select category" />
+                  </SelectTrigger>
+                </FormControl>
+                <SelectContent>
+                  {CANDIDATE_CATEGORIES.map((cat) => (
+                    <SelectItem key={cat} value={cat}>{cat}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormItem>
+          )} />
+          <FormField control={form.control} name="region" render={({ field }) => (
+            <FormItem><FormLabel>Region</FormLabel><FormControl><Input {...field} /></FormControl></FormItem>
+          )} />
+        </div>
+        <FormField control={form.control} name="website" render={({ field }) => (
+          <FormItem><FormLabel>Website</FormLabel><FormControl><Input {...field} /></FormControl></FormItem>
+        )} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
+          <Button type="submit" disabled={isPending}>Save</Button>
+        </div>
+      </form>
+    </Form>
+  );
+}
+
+function EditCriteriaForm({ criteria, onSubmit, onCancel, isPending }: { 
+  criteria: Criteria; 
+  onSubmit: (data: z.infer<typeof criteriaSchema>) => void; 
+  onCancel: () => void;
+  isPending: boolean;
+}) {
+  const form = useForm({ 
+    resolver: zodResolver(criteriaSchema), 
+    defaultValues: { 
+      name: criteria.name, 
+      category: criteria.category || "", 
+      weight: criteria.weight,
+    } 
+  });
+  useEffect(() => {
+    form.reset({
+      name: criteria.name,
+      category: criteria.category || "",
+      weight: criteria.weight,
+    });
+  }, [criteria.id, form]);
+  return (
+    <Form {...form}>
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+        <FormField control={form.control} name="name" render={({ field }) => (
+          <FormItem><FormLabel>Criteria Name</FormLabel><FormControl><Input {...field} /></FormControl><FormMessage /></FormItem>
+        )} />
+        <div className="grid grid-cols-2 gap-4">
+          <FormField control={form.control} name="category" render={({ field }) => (
+            <FormItem><FormLabel>Category</FormLabel><FormControl><Input {...field} /></FormControl></FormItem>
+          )} />
+          <FormField control={form.control} name="weight" render={({ field }) => (
+            <FormItem><FormLabel>Weight (0-10)</FormLabel><FormControl><Input type="number" min={0} max={10} {...field} /></FormControl></FormItem>
+          )} />
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
+          <Button type="submit" disabled={isPending}>Save</Button>
+        </div>
+      </form>
+    </Form>
+  );
+}
+
+function EditReviewerForm({ reviewer, onSubmit, onCancel, isPending }: { 
+  reviewer: Reviewer; 
+  onSubmit: (data: z.infer<typeof reviewerSchema>) => void; 
+  onCancel: () => void;
+  isPending: boolean;
+}) {
+  const form = useForm({ 
+    resolver: zodResolver(reviewerSchema), 
+    defaultValues: { 
+      name: reviewer.name, 
+      title: reviewer.title || "", 
+      department: reviewer.department || "",
+      email: reviewer.email || "",
+    } 
+  });
+  useEffect(() => {
+    form.reset({
+      name: reviewer.name,
+      title: reviewer.title || "",
+      department: reviewer.department || "",
+      email: reviewer.email || "",
+    });
+  }, [reviewer.id, form]);
+  return (
+    <Form {...form}>
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+        <FormField control={form.control} name="name" render={({ field }) => (
+          <FormItem><FormLabel>Name</FormLabel><FormControl><Input {...field} /></FormControl><FormMessage /></FormItem>
+        )} />
+        <div className="grid grid-cols-2 gap-4">
+          <FormField control={form.control} name="title" render={({ field }) => (
+            <FormItem><FormLabel>Title</FormLabel><FormControl><Input {...field} /></FormControl></FormItem>
+          )} />
+          <FormField control={form.control} name="department" render={({ field }) => (
+            <FormItem><FormLabel>Department</FormLabel><FormControl><Input {...field} /></FormControl></FormItem>
+          )} />
+        </div>
+        <FormField control={form.control} name="email" render={({ field }) => (
+          <FormItem><FormLabel>Email</FormLabel><FormControl><Input type="email" {...field} /></FormControl></FormItem>
+        )} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
+          <Button type="submit" disabled={isPending}>Save</Button>
+        </div>
+      </form>
+    </Form>
   );
 }

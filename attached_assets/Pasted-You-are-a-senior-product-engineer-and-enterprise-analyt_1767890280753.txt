@@ -1,0 +1,159 @@
+You are a senior product engineer and enterprise analytics designer.
+
+Your task is to **refactor and enhance the existing Dashboard page** so it supports a **Phase 0 Healthcare Advisory engagement**, focused on decision readiness, governance, and executive oversight.
+
+This dashboard is used by:
+
+* Ministry executives
+* Portfolio owners
+* Advisory leads
+
+It must feel like a **consulting command center**, not an operational tracker.
+
+---
+
+## CURRENT STATE (DO NOT REBUILD FROM SCRATCH)
+
+The dashboard already shows:
+
+* Decisions due in 14 days
+* High severity risks
+* Red initiatives
+* Active evaluations
+
+You must **keep these**, but reframe and extend them.
+
+---
+
+## REQUIRED DASHBOARD CHANGES
+
+### 1️⃣ REFRAME EXISTING METRICS (LANGUAGE + INTENT)
+
+Update labels and descriptions:
+
+* **“Decisions Due (14 days)”**
+  → Rename to **“Executive Decisions Required”**
+  → Subtitle: “Decisions requiring leadership input in the next 14 days”
+
+* **“High Severity Risks”**
+  → Rename to **“Red-Line Risks”**
+  → Definition: risks where (likelihood × impact ≥ 9 OR isRedLine = true)
+
+* **“Red Initiatives”**
+  → Keep, but add tooltip:
+  “Initiatives blocked by risk, dependency, or missing decision”
+
+* **“Active Evaluations”**
+  → Rename to **“Evaluations in Progress”**
+  → Include count + average completion %
+
+---
+
+### 2️⃣ ADD NEW PHASE 0 KPI CARDS (TOP ROW)
+
+Add the following KPI cards:
+
+1. **Portfolio Readiness Index**
+
+   * Average readiness score (1–5) across initiatives
+   * Color-coded (Red <2.5, Amber 2.5–3.5, Green >3.5)
+
+2. **Initiatives Awaiting Decision**
+
+   * Count of initiatives with open decisions
+   * Clicking navigates to filtered Decisions view
+
+3. **Risks Without Mitigation**
+
+   * Risks where mitigation is NULL or empty
+   * Highlight governance gaps
+
+4. **Phase 0 Progress**
+
+   * % completion based on:
+
+     * Initiatives evaluated
+     * Risks logged
+     * Decisions captured
+     * Weekly snapshot created
+
+---
+
+### 3️⃣ ADD “WHAT NEEDS ATTENTION THIS WEEK” SECTION
+
+Create a new dashboard section titled:
+
+**“This Week’s Advisory Focus”**
+
+It should auto-populate with:
+
+* Top 3 risks by severity
+* Oldest open decision
+* Initiative with lowest readiness
+* Evaluation with highest reviewer disagreement
+
+This section is **read-only, insight-driven**, not interactive.
+
+---
+
+### 4️⃣ ADD SNAPSHOT VISIBILITY (CRITICAL)
+
+Add a **“Latest Weekly Snapshot”** card:
+
+* Snapshot date
+* Summary text (stored snapshot summary)
+* Button: “View Snapshot”
+* Button: “Generate New Snapshot” (Admin only)
+
+This reinforces auditability and consulting rigor.
+
+---
+
+### 5️⃣ REMOVE / DE-EMPHASIZE
+
+* Do NOT show:
+
+  * Raw counts without context
+  * Operational metrics (tasks, activity logs)
+* Avoid:
+
+  * Charts without interpretation
+  * Anything that looks like project management
+
+This dashboard is **decision intelligence**, not execution tracking.
+
+---
+
+### 6️⃣ UX & VISUAL GUIDELINES
+
+* Use executive language (no dev terms)
+* Minimal charts, strong summaries
+* Clear hierarchy:
+
+  1. Decisions
+  2. Risks
+  3. Readiness
+  4. Progress
+
+---
+
+## TECHNICAL REQUIREMENTS
+
+* Modify `client/src/pages/dashboard.tsx`
+* Reuse existing API endpoints where possible
+* Add new lightweight aggregation queries only if necessary
+* No schema changes unless absolutely required
+* Maintain role-based visibility (Admin vs User)
+
+---
+
+## SUCCESS CRITERIA
+
+After this update, a ministry executive should be able to answer in under 60 seconds:
+
+* What decisions do I need to make?
+* What could block us?
+* Are we ready to move forward?
+* What changed since last week?
+
+Proceed step by step and confirm assumptions before adding new queries.

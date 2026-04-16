@@ -144,18 +144,11 @@ export function AutoPopulateInitiative({ portfolioId, portfolioName, onClose, on
       if (!generatedData?.initiativeId || !editedData) return;
       const response = await apiRequest("POST", `/api/portfolio/${portfolioId}/initiative/${generatedData.initiativeId}/confirm`, {
         overview: editedData.overview,
-        milestones: editedData.milestones,
-        gates: editedData.gates,
-        risks: editedData.risks,
-        decisions: editedData.decisions,
-        documents: editedData.documents,
       });
       return response.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/initiatives"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/risks"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/decisions"] });
       toast({ title: "Initiative confirmed", description: "The draft has been activated and is now an official initiative." });
       onSuccess();
     },
@@ -223,9 +216,9 @@ export function AutoPopulateInitiative({ portfolioId, portfolioName, onClose, on
             <Sparkles className="h-5 w-5 text-primary" />
           </div>
           <div>
-            <h2 className="text-lg font-semibold" data-testid="text-autopopulate-title">Auto-Populate Initiative</h2>
+            <h2 className="text-lg font-semibold" data-testid="text-autopopulate-title">Generate Initiative</h2>
             <p className="text-sm text-muted-foreground">
-              Provide context and let AI generate a governance-ready initiative for <span className="font-medium">{portfolioName}</span>
+              Provide context to generate a governance-ready initiative for <span className="font-medium">{portfolioName}</span>
             </p>
           </div>
         </div>

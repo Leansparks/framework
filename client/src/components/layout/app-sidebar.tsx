@@ -13,7 +13,32 @@ import {
   LogOut,
   Moon,
   Sun,
+  Video,
+  GraduationCap,
 } from "lucide-react";
+
+export function GovernanceLogo({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 40 40"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+    >
+      {/* Circle */}
+      <circle cx="20" cy="20" r="16" stroke="currentColor" strokeWidth="2.5" fill="none" />
+      {/* ECG heartbeat line */}
+      <path
+        d="M8 20H14L16 16L18 24L20 12L22 28L24 18L26 22L28 20H32"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+    </svg>
+  );
+}
 import {
   Sidebar,
   SidebarContent,
@@ -43,6 +68,8 @@ const mainNavItems = [
   { title: "Dashboard", url: "/", icon: LayoutDashboard },
   { title: "Portfolios", url: "/portfolios", icon: Briefcase },
   { title: "Evaluations", url: "/evaluations", icon: ClipboardCheck },
+  { title: "Meeting OS", url: "/meetings", icon: Video },
+  { title: "Engagements", url: "/engagements", icon: GraduationCap },
 ];
 
 const adminNavItems = [
@@ -72,11 +99,11 @@ export function AppSidebar() {
       <SidebarHeader className="p-4">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-md bg-primary text-primary-foreground">
-            <Briefcase className="h-5 w-5" />
+            <GovernanceLogo className="h-7 w-7" />
           </div>
           <div className="flex flex-col">
-            <span className="text-sm font-semibold">UAE Portfolio OS</span>
-            <span className="text-xs text-muted-foreground">Evaluation System</span>
+            <span className="text-sm font-semibold">Portfolio Governance Framework</span>
+           
           </div>
         </div>
       </SidebarHeader>

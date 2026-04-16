@@ -6,6 +6,7 @@ import { seedSuperAdmin } from "./seed";
 import session from "express-session";
 import multer from "multer";
 import { extractTextFromDocument, extractCriteriaFromText } from "./criteriaExtractor";
+import { synthesizeGovernanceContent, generateClinicalSafetyAttestation } from "./governanceSynthesis";
 import { 
   insertProfileSchema, insertPortfolioSchema, insertInitiativeSchema,
   insertRiskSchema, insertDecisionSchema, insertMilestoneSchema,
@@ -14,8 +15,23 @@ import {
   insertReviewerSchema, insertScoreSchema, insertWeeklySnapshotSchema,
   insertDecisionGateSchema, insertAssumptionSchema, insertChangeLogSchema,
   insertStakeholderSchema, insertUserPreferencesSchema, loginSchema,
+  insertConditionalApprovalSchema, insertClinicalSafetyAttestationSchema,
+  insertInitiativeBenefitSchema, insertExternalDependencySchema, insertExitKillCriteriaSchema,
+  insertMeetingTemplateSchema, insertMeetingSchema, insertMeetingParticipantSchema,
+  insertMeetingEvaluationSchema, insertStrawmanDocumentSchema, insertMeetingAgendaItemSchema,
+  insertMeetingTranscriptSchema, insertMeetingDecisionSchema, insertMeetingActionItemSchema,
+  insertParkingLotItemSchema,
+  insertEngagementSchema, insertEngagementRaciSchema, insertEngagementMilestoneSchema,
+  insertEngagementGateSchema, insertEngagementRiskSchema, insertEngagementDecisionSchema,
+  insertEngagementDeliverableSchema, insertEngagementSessionSchema, insertEngagementActionItemSchema,
+  insertEngagementFeedbackSchema, insertEngagementCommsLogSchema, insertEngagementSnapshotSchema,
+  insertAgentRunSchema,
   type Profile
 } from "@shared/schema";
+import { meetingAI } from "./meetingAI";
+import { initializeConnector, completeOAuthFlow, disconnectConnector } from "./integrations";
+import { computeEngagementHealth } from "./engagement-health";
+import { runDailySweep, generateWeeklyUpdate, generateTrainerBrief, runWeeklyUpdateBatch } from "./agentOrchestrator";
 import { z } from "zod";
 import { createHash } from "crypto";
 
@@ -78,6 +94,11 @@ export async function registerRoutes(
     console.error("Failed to initialize database schema:", error);
   }
 
+  // Trust proxy for production (Replit uses reverse proxy)
+  if (process.env.NODE_ENV === "production") {
+    app.set("trust proxy", 1);
+  }
+
   // Session middleware
   app.use(
     session({
@@ -88,6 +109,7 @@ export async function registerRoutes(
         secure: process.env.NODE_ENV === "production",
         httpOnly: true,
         maxAge: 24 * 60 * 60 * 1000, // 24 hours
+        sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
       },
     })
   );
@@ -248,6 +270,36 @@ export async function registerRoutes(
   app.get("/api/dashboard/top-risks", requireAuth, async (req, res) => {
     const risks = await storage.getTopRisks(10);
     res.json(risks);
+  });
+
+  app.get("/api/dashboard/redline-risks", requireAuth, async (req, res) => {
+    const risks = await storage.getRedLineRisks(10);
+    res.json(risks);
+  });
+
+  app.get("/api/dashboard/phase0-stats", requireAuth, async (req, res) => {
+    const stats = await storage.getPhase0Stats();
+    res.json(stats);
+  });
+
+  app.get("/api/dashboard/advisory-focus", requireAuth, async (req, res) => {
+    const focus = await storage.getAdvisoryFocus();
+    res.json(focus);
+  });
+
+  app.get("/api/dashboard/latest-snapshot", requireAuth, async (req, res) => {
+    const snapshot = await storage.getLatestSnapshot();
+    res.json(snapshot);
+  });
+
+  app.get("/api/dashboard/meeting-stats", requireAuth, async (req, res) => {
+    const stats = await storage.getMeetingOSStats();
+    res.json(stats);
+  });
+
+  app.get("/api/dashboard/engagement-stats", requireAuth, async (req, res) => {
+    const stats = await storage.getEngagementDashboardStats();
+    res.json(stats);
   });
 
   // Portfolio routes
@@ -498,8 +550,10 @@ export async function registerRoutes(
 
   app.patch("/api/decisions/:id", requireAdmin, async (req, res) => {
     try {
+      const { dueDate, ...rest } = req.body;
       const updated = await storage.updateDecision(req.params.id, {
-        ...req.body,
+        ...rest,
+        ...(dueDate !== undefined && { dueDate: dueDate ? new Date(dueDate) : null }),
         updatedBy: req.session.userId,
       });
       res.json(updated);
@@ -544,7 +598,12 @@ export async function registerRoutes(
 
   app.patch("/api/milestones/:id", requireAdmin, async (req, res) => {
     try {
-      const updated = await storage.updateMilestone(req.params.id, req.body);
+      const { dueDate, completedDate, ...rest } = req.body;
+      const updated = await storage.updateMilestone(req.params.id, {
+        ...rest,
+        ...(dueDate !== undefined && { dueDate: dueDate ? new Date(dueDate) : null }),
+        ...(completedDate !== undefined && { completedDate: completedDate ? new Date(completedDate) : null }),
+      });
       res.json(updated);
     } catch (error) {
       res.status(500).json({ error: "Failed to update milestone" });
@@ -606,12 +665,20 @@ export async function registerRoutes(
 
   app.patch("/api/evaluations/:id", requireAdmin, async (req, res) => {
     try {
+      const body = { ...req.body };
+      // Convert empty strings to null for foreign keys and convert dates
+      if (body.portfolioId === "" || body.portfolioId === undefined) body.portfolioId = null;
+      if (body.initiativeId === "" || body.initiativeId === undefined) body.initiativeId = null;
+      if (body.startDate) body.startDate = new Date(body.startDate);
+      if (body.endDate) body.endDate = new Date(body.endDate);
+      
       const updated = await storage.updateEvaluation(req.params.id, {
-        ...req.body,
+        ...body,
         updatedBy: req.session.userId,
       });
       res.json(updated);
     } catch (error) {
+      console.error("Failed to update evaluation:", error);
       res.status(500).json({ error: "Failed to update evaluation" });
     }
   });
@@ -637,6 +704,19 @@ export async function registerRoutes(
         return res.status(400).json({ error: error.errors });
       }
       res.status(500).json({ error: "Failed to create candidate" });
+    }
+  });
+
+  app.patch("/api/candidates/:id", requireAdmin, async (req, res) => {
+    try {
+      const data = insertEvaluationCandidateSchema.partial().parse(req.body);
+      const updated = await storage.updateCandidate(req.params.id, data);
+      res.json(updated);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to update candidate" });
     }
   });
 
@@ -779,6 +859,19 @@ export async function registerRoutes(
         return res.status(400).json({ error: error.errors });
       }
       res.status(500).json({ error: "Failed to create reviewer" });
+    }
+  });
+
+  app.patch("/api/reviewers/:id", requireAdmin, async (req, res) => {
+    try {
+      const data = insertReviewerSchema.partial().parse(req.body);
+      const updated = await storage.updateReviewer(req.params.id, data);
+      res.json(updated);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to update reviewer" });
     }
   });
 
@@ -1306,7 +1399,7 @@ IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
             title: doc.title || "Untitled Document",
             documentType: doc.document_type || null,
             description: doc.description || null,
-            status: doc.status || "PENDING",
+            status: "NOT_STARTED",
           });
         }
       }
@@ -1496,7 +1589,7 @@ IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
             title: doc.title || "Untitled Document",
             documentType: doc.document_type || null,
             description: doc.description || null,
-            status: doc.status || "PENDING",
+            status: "NOT_STARTED",
           });
         }
       }
@@ -1551,6 +1644,2080 @@ IMPORTANT: Return ONLY valid JSON, no markdown formatting or additional text.`;
     } catch (error) {
       console.error("Delete draft initiative failed:", error);
       res.status(500).json({ error: "Failed to delete draft. Please try again." });
+    }
+  });
+
+  // =============================================
+  // GOVERNANCE ROUTES
+  // =============================================
+
+  // Conditional Approvals
+  app.get("/api/initiatives/:initiativeId/conditional-approvals", requireAuth, async (req, res) => {
+    try {
+      const approvals = await storage.getConditionalApprovalsByInitiative(req.params.initiativeId);
+      res.json(approvals);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch conditional approvals" });
+    }
+  });
+
+  app.post("/api/initiatives/:initiativeId/conditional-approvals", requireAdmin, async (req, res) => {
+    try {
+      const data = insertConditionalApprovalSchema.parse({
+        ...req.body,
+        initiativeId: req.params.initiativeId,
+      });
+      const approval = await storage.createConditionalApproval(data);
+      res.status(201).json(approval);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create conditional approval" });
+    }
+  });
+
+  app.patch("/api/conditional-approvals/:id", requireAdmin, async (req, res) => {
+    try {
+      const approval = await storage.updateConditionalApproval(req.params.id, req.body);
+      if (!approval) {
+        return res.status(404).json({ error: "Conditional approval not found" });
+      }
+      res.json(approval);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update conditional approval" });
+    }
+  });
+
+  app.delete("/api/conditional-approvals/:id", requireAdmin, async (req, res) => {
+    try {
+      await storage.deleteConditionalApproval(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete conditional approval" });
+    }
+  });
+
+  // Clinical Safety Attestations
+  app.get("/api/initiatives/:initiativeId/clinical-safety-attestations", requireAuth, async (req, res) => {
+    try {
+      const attestations = await storage.getClinicalSafetyAttestationsByInitiative(req.params.initiativeId);
+      res.json(attestations);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch clinical safety attestations" });
+    }
+  });
+
+  app.get("/api/clinical-safety-attestations/:id", requireAuth, async (req, res) => {
+    try {
+      const attestation = await storage.getClinicalSafetyAttestation(req.params.id);
+      if (!attestation) {
+        return res.status(404).json({ error: "Clinical safety attestation not found" });
+      }
+      res.json(attestation);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch clinical safety attestation" });
+    }
+  });
+
+  app.post("/api/initiatives/:initiativeId/clinical-safety-attestations", requireAdmin, async (req, res) => {
+    try {
+      const data = insertClinicalSafetyAttestationSchema.parse({
+        ...req.body,
+        initiativeId: req.params.initiativeId,
+      });
+      const attestation = await storage.createClinicalSafetyAttestation(data);
+      res.status(201).json(attestation);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create clinical safety attestation" });
+    }
+  });
+
+  app.patch("/api/clinical-safety-attestations/:id", requireAdmin, async (req, res) => {
+    try {
+      const attestation = await storage.updateClinicalSafetyAttestation(req.params.id, req.body);
+      if (!attestation) {
+        return res.status(404).json({ error: "Clinical safety attestation not found" });
+      }
+      res.json(attestation);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update clinical safety attestation" });
+    }
+  });
+
+  app.delete("/api/clinical-safety-attestations/:id", requireAdmin, async (req, res) => {
+    try {
+      await storage.deleteClinicalSafetyAttestation(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete clinical safety attestation" });
+    }
+  });
+
+  // Initiative Benefits
+  app.get("/api/initiatives/:initiativeId/benefits", requireAuth, async (req, res) => {
+    try {
+      const benefits = await storage.getBenefitsByInitiative(req.params.initiativeId);
+      res.json(benefits);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch initiative benefits" });
+    }
+  });
+
+  app.post("/api/initiatives/:initiativeId/benefits", requireAdmin, async (req, res) => {
+    try {
+      const data = insertInitiativeBenefitSchema.parse({
+        ...req.body,
+        initiativeId: req.params.initiativeId,
+      });
+      const benefit = await storage.createBenefit(data);
+      res.status(201).json(benefit);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create initiative benefit" });
+    }
+  });
+
+  app.patch("/api/benefits/:id", requireAdmin, async (req, res) => {
+    try {
+      const benefit = await storage.updateBenefit(req.params.id, req.body);
+      if (!benefit) {
+        return res.status(404).json({ error: "Benefit not found" });
+      }
+      res.json(benefit);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update benefit" });
+    }
+  });
+
+  app.delete("/api/benefits/:id", requireAdmin, async (req, res) => {
+    try {
+      await storage.deleteBenefit(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete benefit" });
+    }
+  });
+
+  // External Dependencies
+  app.get("/api/initiatives/:initiativeId/external-dependencies", requireAuth, async (req, res) => {
+    try {
+      const dependencies = await storage.getExternalDependenciesByInitiative(req.params.initiativeId);
+      res.json(dependencies);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch external dependencies" });
+    }
+  });
+
+  app.post("/api/initiatives/:initiativeId/external-dependencies", requireAdmin, async (req, res) => {
+    try {
+      const data = insertExternalDependencySchema.parse({
+        ...req.body,
+        initiativeId: req.params.initiativeId,
+      });
+      const dependency = await storage.createExternalDependency(data);
+      res.status(201).json(dependency);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create external dependency" });
+    }
+  });
+
+  app.patch("/api/external-dependencies/:id", requireAdmin, async (req, res) => {
+    try {
+      const dependency = await storage.updateExternalDependency(req.params.id, req.body);
+      if (!dependency) {
+        return res.status(404).json({ error: "External dependency not found" });
+      }
+      res.json(dependency);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update external dependency" });
+    }
+  });
+
+  app.delete("/api/external-dependencies/:id", requireAdmin, async (req, res) => {
+    try {
+      await storage.deleteExternalDependency(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete external dependency" });
+    }
+  });
+
+  // Exit/Kill Criteria
+  app.get("/api/initiatives/:initiativeId/exit-kill-criteria", requireAuth, async (req, res) => {
+    try {
+      const criteria = await storage.getExitKillCriteriaByInitiative(req.params.initiativeId);
+      res.json(criteria);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch exit/kill criteria" });
+    }
+  });
+
+  app.post("/api/initiatives/:initiativeId/exit-kill-criteria", requireAdmin, async (req, res) => {
+    try {
+      const data = insertExitKillCriteriaSchema.parse({
+        ...req.body,
+        initiativeId: req.params.initiativeId,
+      });
+      const criteria = await storage.createExitKillCriteria(data);
+      res.status(201).json(criteria);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create exit/kill criteria" });
+    }
+  });
+
+  app.patch("/api/exit-kill-criteria/:id", requireAdmin, async (req, res) => {
+    try {
+      const criteria = await storage.updateExitKillCriteria(req.params.id, req.body);
+      if (!criteria) {
+        return res.status(404).json({ error: "Exit/kill criteria not found" });
+      }
+      res.json(criteria);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update exit/kill criteria" });
+    }
+  });
+
+  app.delete("/api/exit-kill-criteria/:id", requireAdmin, async (req, res) => {
+    try {
+      await storage.deleteExitKillCriteria(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete exit/kill criteria" });
+    }
+  });
+
+  // Full governance data for an initiative
+  app.get("/api/initiatives/:initiativeId/governance", requireAuth, async (req, res) => {
+    try {
+      const { initiativeId } = req.params;
+      const initiative = await storage.getInitiative(initiativeId);
+      if (!initiative) {
+        return res.status(404).json({ error: "Initiative not found" });
+      }
+
+      const [conditionalApprovals, clinicalSafetyAttestations, benefits, externalDependencies, exitKillCriteria, risks, decisions] = await Promise.all([
+        storage.getConditionalApprovalsByInitiative(initiativeId),
+        storage.getClinicalSafetyAttestationsByInitiative(initiativeId),
+        storage.getBenefitsByInitiative(initiativeId),
+        storage.getExternalDependenciesByInitiative(initiativeId),
+        storage.getExitKillCriteriaByInitiative(initiativeId),
+        storage.getRisksByInitiative(initiativeId),
+        storage.getDecisionsByInitiative(initiativeId),
+      ]);
+
+      // Compute blockers count
+      const openConditions = conditionalApprovals.filter(c => c.status === 'OPEN' || c.status === 'OVERDUE').length;
+      const redLineRisks = risks.filter((r: any) => r.isRedLine === true).length;
+      const triggeredExitCriteria = exitKillCriteria.filter(c => c.isTriggered).length;
+      const incompleteAttestations = clinicalSafetyAttestations.filter(a => !a.isComplete).length;
+
+      const blockersCount = openConditions + redLineRisks + triggeredExitCriteria + incompleteAttestations;
+
+      // Compute readiness based on blockers and conditions
+      let computedReadiness = 5;
+      if (blockersCount > 0) computedReadiness = Math.max(1, 5 - blockersCount);
+
+      res.json({
+        initiative,
+        conditionalApprovals,
+        clinicalSafetyAttestations,
+        benefits,
+        externalDependencies,
+        exitKillCriteria,
+        risks,
+        decisions,
+        summary: {
+          blockersCount,
+          openConditions,
+          redLineRisks,
+          triggeredExitCriteria,
+          incompleteAttestations,
+          computedReadiness,
+        }
+      });
+    } catch (error) {
+      console.error("Failed to fetch governance data:", error);
+      res.status(500).json({ error: "Failed to fetch governance data" });
+    }
+  });
+
+  // AI Governance Synthesis - Generate comprehensive governance content
+  app.post("/api/initiatives/:initiativeId/governance/synthesize", requireAdmin, async (req, res) => {
+    try {
+      if (!process.env.OPENAI_API_KEY) {
+        return res.status(400).json({ 
+          error: "OpenAI API key not configured. Please add your OPENAI_API_KEY in the Secrets tab." 
+        });
+      }
+
+      const { initiativeId } = req.params;
+      const initiative = await storage.getInitiative(initiativeId);
+      if (!initiative) {
+        return res.status(404).json({ error: "Initiative not found" });
+      }
+
+      const [risks, decisions, conditionalApprovals, attestations] = await Promise.all([
+        storage.getRisksByInitiative(initiativeId),
+        storage.getDecisionsByInitiative(initiativeId),
+        storage.getConditionalApprovalsByInitiative(initiativeId),
+        storage.getClinicalSafetyAttestationsByInitiative(initiativeId),
+      ]);
+
+      const attestationsComplete = attestations.every(a => a.isComplete);
+
+      const result = await synthesizeGovernanceContent(
+        initiative,
+        risks,
+        decisions,
+        conditionalApprovals.length,
+        attestationsComplete
+      );
+
+      res.json(result);
+    } catch (error) {
+      console.error("Governance synthesis failed:", error);
+      res.status(500).json({ error: "Failed to synthesize governance content" });
+    }
+  });
+
+  // Generate clinical safety attestation based on regulatory frameworks
+  app.post("/api/initiatives/:initiativeId/governance/generate-attestation", requireAdmin, async (req, res) => {
+    try {
+      if (!process.env.OPENAI_API_KEY) {
+        return res.status(400).json({ 
+          error: "OpenAI API key not configured. Please add your OPENAI_API_KEY in the Secrets tab." 
+        });
+      }
+
+      const { initiativeId } = req.params;
+      const { regulatoryFramework } = req.body;
+
+      const initiative = await storage.getInitiative(initiativeId);
+      if (!initiative) {
+        return res.status(404).json({ error: "Initiative not found" });
+      }
+
+      const result = await generateClinicalSafetyAttestation(initiative, regulatoryFramework);
+
+      res.json(result);
+    } catch (error) {
+      console.error("Clinical safety attestation generation failed:", error);
+      res.status(500).json({ error: "Failed to generate clinical safety attestation" });
+    }
+  });
+
+  // Generate governance report document
+  app.get("/api/initiatives/:initiativeId/governance/report", requireAdmin, async (req, res) => {
+    try {
+      if (!process.env.OPENAI_API_KEY) {
+        return res.status(400).json({ 
+          error: "OpenAI API key not configured. Please add your OPENAI_API_KEY in the Secrets tab." 
+        });
+      }
+
+      const { initiativeId } = req.params;
+      const initiative = await storage.getInitiative(initiativeId);
+      if (!initiative) {
+        return res.status(404).json({ error: "Initiative not found" });
+      }
+
+      const [conditionalApprovals, clinicalSafetyAttestations, benefits, externalDependencies, exitKillCriteria, risks, decisions] = await Promise.all([
+        storage.getConditionalApprovalsByInitiative(initiativeId),
+        storage.getClinicalSafetyAttestationsByInitiative(initiativeId),
+        storage.getBenefitsByInitiative(initiativeId),
+        storage.getExternalDependenciesByInitiative(initiativeId),
+        storage.getExitKillCriteriaByInitiative(initiativeId),
+        storage.getRisksByInitiative(initiativeId),
+        storage.getDecisionsByInitiative(initiativeId),
+      ]);
+
+      // Compute blockers
+      const openConditions = conditionalApprovals.filter(c => c.status === 'OPEN' || c.status === 'OVERDUE').length;
+      const redLineRisks = risks.filter((r: any) => r.isRedLine === true).length;
+      const triggeredExitCriteria = exitKillCriteria.filter(c => c.isTriggered).length;
+      const incompleteAttestations = clinicalSafetyAttestations.filter(a => !a.isComplete).length;
+      const blockersCount = openConditions + redLineRisks + triggeredExitCriteria + incompleteAttestations;
+      let computedReadiness = 5;
+      if (blockersCount > 0) computedReadiness = Math.max(1, 5 - blockersCount);
+
+      const { generateGovernanceReport } = await import("./documentGenerator");
+      
+      const docBuffer = await generateGovernanceReport({
+        initiative,
+        conditionalApprovals,
+        clinicalSafetyAttestations,
+        benefits,
+        externalDependencies,
+        exitKillCriteria,
+        risks,
+        decisions,
+        summary: {
+          blockersCount,
+          openConditions,
+          redLineRisks,
+          triggeredExitCriteria,
+          incompleteAttestations,
+          computedReadiness,
+        },
+      });
+
+      const sanitizedTitle = initiative.title.replace(/[^a-zA-Z0-9-_\s]/g, "").replace(/\s+/g, "_");
+      
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+      res.setHeader("Content-Disposition", `attachment; filename="${initiative.code}_Governance_Report.docx"`);
+      res.send(docBuffer);
+    } catch (error) {
+      console.error("Governance report generation failed:", error);
+      res.status(500).json({ error: "Failed to generate governance report" });
+    }
+  });
+
+  // Generate comprehensive initiative report
+  app.get("/api/initiatives/:initiativeId/report", requireAdmin, async (req, res) => {
+    try {
+      if (!process.env.OPENAI_API_KEY) {
+        return res.status(400).json({ 
+          error: "OpenAI API key not configured. Please add your OPENAI_API_KEY in the Secrets tab." 
+        });
+      }
+
+      const { initiativeId } = req.params;
+      const initiative = await storage.getInitiative(initiativeId);
+      if (!initiative) {
+        return res.status(404).json({ error: "Initiative not found" });
+      }
+
+      const [milestones, decisionGates, risks, decisions, assumptions, benefits, externalDependencies] = await Promise.all([
+        storage.getMilestonesByInitiative(initiativeId),
+        storage.getDecisionGatesByInitiative(initiativeId),
+        storage.getRisksByInitiative(initiativeId),
+        storage.getDecisionsByInitiative(initiativeId),
+        storage.getAssumptionsByInitiative(initiativeId),
+        storage.getBenefitsByInitiative(initiativeId),
+        storage.getExternalDependenciesByInitiative(initiativeId),
+      ]);
+
+      const { generateInitiativeReport } = await import("./documentGenerator");
+      
+      const docBuffer = await generateInitiativeReport({
+        initiative,
+        milestones,
+        decisionGates,
+        risks,
+        decisions,
+        assumptions,
+        benefits,
+        externalDependencies,
+      });
+
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+      res.setHeader("Content-Disposition", `attachment; filename="${initiative.code}_Initiative_Report.docx"`);
+      res.send(docBuffer);
+    } catch (error) {
+      console.error("Initiative report generation failed:", error);
+      res.status(500).json({ error: "Failed to generate initiative report" });
+    }
+  });
+
+  // Apply synthesized governance content to initiative
+  app.post("/api/initiatives/:initiativeId/governance/apply-synthesis", requireAdmin, async (req, res) => {
+    try {
+      const { initiativeId } = req.params;
+      const { 
+        clinicalSafetyRequirements,
+        suggestedConditions,
+        suggestedBenefits,
+        suggestedExitCriteria,
+        executiveDecisionRecommendation,
+        computedReadiness
+      } = req.body;
+
+      const initiative = await storage.getInitiative(initiativeId);
+      if (!initiative) {
+        return res.status(404).json({ error: "Initiative not found" });
+      }
+
+      const results: any = { created: { conditions: 0, benefits: 0, exitCriteria: 0, attestations: 0 } };
+
+      // Create clinical safety attestation if requirements provided
+      if (clinicalSafetyRequirements) {
+        const attestation = await storage.createClinicalSafetyAttestation({
+          initiativeId,
+          regulatoryFramework: clinicalSafetyRequirements.regulatoryFramework,
+          assistiveVsAutonomous: clinicalSafetyRequirements.assistiveVsAutonomous || "ASSISTIVE",
+          humanOverrideConfirmed: clinicalSafetyRequirements.humanOverrideConfirmed ?? true,
+          downtimeFallbackConfirmed: clinicalSafetyRequirements.downtimeFallbackConfirmed ?? true,
+          attestationNotes: clinicalSafetyRequirements.attestationNotes,
+          isComplete: false,
+        });
+        results.attestation = attestation;
+        results.created.attestations = 1;
+      }
+
+      // Create conditional approvals from suggested conditions
+      if (suggestedConditions && Array.isArray(suggestedConditions)) {
+        for (const condition of suggestedConditions) {
+          await storage.createConditionalApproval({
+            initiativeId,
+            description: condition.description,
+            status: "OPEN",
+            owner: condition.owner,
+            impactIfUnmet: condition.impactIfUnmet,
+            isAutoGenerated: true,
+          });
+          results.created.conditions++;
+        }
+      }
+
+      // Create benefits from suggested benefits
+      if (suggestedBenefits && Array.isArray(suggestedBenefits)) {
+        for (const benefit of suggestedBenefits) {
+          await storage.createBenefit({
+            initiativeId,
+            benefitDescription: benefit.benefitDescription,
+            benefitCategory: benefit.benefitCategory || "OPERATIONAL",
+            baseline: benefit.baseline,
+            target: benefit.target,
+            measurementMethod: benefit.measurementMethod,
+            measurementTimeframe: benefit.measurementTimeframe,
+          });
+          results.created.benefits++;
+        }
+      }
+
+      // Create exit/kill criteria from suggestions
+      if (suggestedExitCriteria && Array.isArray(suggestedExitCriteria)) {
+        for (const criteria of suggestedExitCriteria) {
+          await storage.createExitKillCriteria({
+            initiativeId,
+            criteriaDescription: criteria.criteriaDescription,
+            threshold: criteria.threshold,
+            isTriggered: false,
+          });
+          results.created.exitCriteria++;
+        }
+      }
+
+      // Update initiative with executive decision and computed readiness
+      const updateData: any = {};
+      if (executiveDecisionRecommendation?.status) {
+        updateData.executiveDecision = executiveDecisionRecommendation.status;
+        updateData.executiveDecisionRationale = executiveDecisionRecommendation.rationale;
+      }
+      if (typeof computedReadiness === 'number') {
+        updateData.computedReadiness = computedReadiness;
+      }
+
+      if (Object.keys(updateData).length > 0) {
+        updateData.updatedBy = req.session.userId;
+        await storage.updateInitiative(initiativeId, updateData);
+        results.initiativeUpdated = true;
+      }
+
+      res.json({
+        success: true,
+        message: "Governance content applied successfully",
+        results,
+      });
+    } catch (error) {
+      console.error("Apply governance synthesis failed:", error);
+      res.status(500).json({ error: "Failed to apply governance content" });
+    }
+  });
+
+  // Production data seeding endpoint (one-time use)
+  app.post("/api/admin/seed-production-data", requireSuperAdmin, async (req, res) => {
+    try {
+      const { seedProductionData } = await import("./seedProdData");
+      const result = await seedProductionData();
+      
+      if (result.success) {
+        res.json(result);
+      } else {
+        res.status(400).json(result);
+      }
+    } catch (error) {
+      console.error("Seed production data failed:", error);
+      res.status(500).json({ error: "Failed to seed production data" });
+    }
+  });
+
+  // ============================================
+  // MEETING OS MODULE ROUTES
+  // ============================================
+
+  // Meeting Templates
+  app.get("/api/meeting-templates", requireAuth, async (req, res) => {
+    try {
+      const templates = await storage.getAllMeetingTemplates();
+      res.json(templates);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch meeting templates" });
+    }
+  });
+
+  app.get("/api/meeting-templates/:id", requireAuth, async (req, res) => {
+    try {
+      const template = await storage.getMeetingTemplate(req.params.id);
+      if (!template) {
+        return res.status(404).json({ error: "Template not found" });
+      }
+      res.json(template);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch template" });
+    }
+  });
+
+  app.post("/api/meeting-templates", requireAdmin, async (req, res) => {
+    try {
+      const data = insertMeetingTemplateSchema.parse(req.body);
+      const template = await storage.createMeetingTemplate(data);
+      res.status(201).json(template);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create template" });
+    }
+  });
+
+  app.patch("/api/meeting-templates/:id", requireAdmin, async (req, res) => {
+    try {
+      const template = await storage.updateMeetingTemplate(req.params.id, req.body);
+      if (!template) {
+        return res.status(404).json({ error: "Template not found" });
+      }
+      res.json(template);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update template" });
+    }
+  });
+
+  app.delete("/api/meeting-templates/:id", requireAdmin, async (req, res) => {
+    try {
+      await storage.deleteMeetingTemplate(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete template" });
+    }
+  });
+
+  // Meetings
+  app.get("/api/meetings", requireAuth, async (req, res) => {
+    try {
+      const { portfolioId, initiativeId, evaluationId } = req.query;
+      let meetings_list;
+      
+      if (portfolioId) {
+        meetings_list = await storage.getMeetingsByPortfolio(portfolioId as string);
+      } else if (initiativeId) {
+        meetings_list = await storage.getMeetingsByInitiative(initiativeId as string);
+      } else if (evaluationId) {
+        meetings_list = await storage.getMeetingsByEvaluation(evaluationId as string);
+      } else {
+        meetings_list = await storage.getAllMeetings();
+      }
+      
+      res.json(meetings_list || []);
+    } catch (error) {
+      console.error("Failed to fetch meetings:", error);
+      res.status(500).json({ error: "Failed to fetch meetings" });
+    }
+  });
+
+  app.get("/api/meetings/:id", requireAuth, async (req, res) => {
+    try {
+      const meeting = await storage.getMeeting(req.params.id);
+      if (!meeting) {
+        return res.status(404).json({ error: "Meeting not found" });
+      }
+      res.json(meeting);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch meeting" });
+    }
+  });
+
+  app.post("/api/meetings", requireAuth, async (req, res) => {
+    try {
+      const data = insertMeetingSchema.parse({
+        ...req.body,
+        createdBy: req.session.userId,
+      });
+      const meeting = await storage.createMeeting(data);
+      res.status(201).json(meeting);
+    } catch (error) {
+      console.error("Failed to create meeting:", error);
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create meeting" });
+    }
+  });
+
+  app.patch("/api/meetings/:id", requireAuth, async (req, res) => {
+    try {
+      const meeting = await storage.updateMeeting(req.params.id, req.body);
+      if (!meeting) {
+        return res.status(404).json({ error: "Meeting not found" });
+      }
+      res.json(meeting);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update meeting" });
+    }
+  });
+
+  app.delete("/api/meetings/:id", requireAuth, async (req, res) => {
+    try {
+      await storage.deleteMeeting(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete meeting" });
+    }
+  });
+
+  app.get("/api/meetings/:id/full", requireAuth, async (req, res) => {
+    try {
+      const meeting = await storage.getMeeting(req.params.id);
+      if (!meeting) {
+        return res.status(404).json({ error: "Meeting not found" });
+      }
+      
+      const results: any[][] = await Promise.all([
+        storage.getParticipantsByMeeting(req.params.id).catch(e => { console.error("participants error", e); return []; }),
+        storage.getAgendaItemsByMeeting(req.params.id).catch(e => { console.error("agendaItems error", e); return []; }),
+        storage.getStrawmansByMeeting(req.params.id).catch(e => { console.error("strawmans error", e); return []; }),
+        storage.getTranscriptsByMeeting(req.params.id).catch(e => { console.error("transcripts error", e); return []; }),
+        storage.getMeetingDecisionsByMeeting(req.params.id).catch(e => { console.error("decisions error", e); return []; }),
+        storage.getActionItemsByMeeting(req.params.id).catch(e => { console.error("actionItems error", e); return []; }),
+        storage.getParkingLotItemsByMeeting(req.params.id).catch(e => { console.error("parkingLot error", e); return []; }),
+      ]);
+
+      const [participants, agendaItems, strawmans, transcripts, decisions, actionItems, parkingLot] = results;
+      
+      res.json({
+        ...meeting,
+        participants,
+        agendaItems,
+        strawmans,
+        transcripts,
+        decisions,
+        actionItems,
+        parkingLot,
+      });
+    } catch (error) {
+      console.error("Failed to fetch meeting details:", error);
+      res.status(500).json({ error: "Failed to fetch meeting details" });
+    }
+  });
+
+  // Meeting Participants
+  app.get("/api/meetings/:meetingId/participants", requireAuth, async (req, res) => {
+    try {
+      const participants = await storage.getParticipantsByMeeting(req.params.meetingId);
+      res.json(participants);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch participants" });
+    }
+  });
+
+  app.post("/api/meetings/:meetingId/participants", requireAuth, async (req, res) => {
+    try {
+      const data = insertMeetingParticipantSchema.parse({
+        ...req.body,
+        meetingId: req.params.meetingId,
+      });
+      const participant = await storage.createMeetingParticipant(data);
+      res.status(201).json(participant);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to add participant" });
+    }
+  });
+
+  app.delete("/api/meetings/:meetingId/participants/:id", requireAuth, async (req, res) => {
+    try {
+      await storage.deleteMeetingParticipant(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to remove participant" });
+    }
+  });
+
+  // Meeting Agenda Items
+  app.get("/api/meetings/:meetingId/agenda", requireAuth, async (req, res) => {
+    try {
+      const items = await storage.getAgendaItemsByMeeting(req.params.meetingId);
+      res.json(items);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch agenda" });
+    }
+  });
+
+  app.post("/api/meetings/:meetingId/agenda", requireAuth, async (req, res) => {
+    try {
+      const data = insertMeetingAgendaItemSchema.parse({
+        ...req.body,
+        meetingId: req.params.meetingId,
+      });
+      const item = await storage.createMeetingAgendaItem(data);
+      res.status(201).json(item);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create agenda item" });
+    }
+  });
+
+  app.patch("/api/meetings/:meetingId/agenda/:id", requireAuth, async (req, res) => {
+    try {
+      const item = await storage.updateMeetingAgendaItem(req.params.id, req.body);
+      if (!item) {
+        return res.status(404).json({ error: "Agenda item not found" });
+      }
+      res.json(item);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update agenda item" });
+    }
+  });
+
+  app.delete("/api/meetings/:meetingId/agenda/:id", requireAuth, async (req, res) => {
+    try {
+      await storage.deleteMeetingAgendaItem(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete agenda item" });
+    }
+  });
+
+  // Strawman Documents
+  app.get("/api/meetings/:meetingId/strawmans", requireAuth, async (req, res) => {
+    try {
+      const strawmans = await storage.getStrawmansByMeeting(req.params.meetingId);
+      res.json(strawmans);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch strawman documents" });
+    }
+  });
+
+  app.post("/api/meetings/:meetingId/strawmans", requireAuth, async (req, res) => {
+    try {
+      const data = insertStrawmanDocumentSchema.parse({
+        ...req.body,
+        meetingId: req.params.meetingId,
+      });
+      const strawman = await storage.createStrawmanDocument(data);
+      res.status(201).json(strawman);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create strawman document" });
+    }
+  });
+
+  app.patch("/api/meetings/:meetingId/strawmans/:id", requireAuth, async (req, res) => {
+    try {
+      const strawman = await storage.updateStrawmanDocument(req.params.id, req.body);
+      if (!strawman) {
+        return res.status(404).json({ error: "Strawman document not found" });
+      }
+      res.json(strawman);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update strawman document" });
+    }
+  });
+
+  // Meeting Transcripts
+  app.get("/api/meetings/:meetingId/transcripts", requireAuth, async (req, res) => {
+    try {
+      const transcripts = await storage.getTranscriptsByMeeting(req.params.meetingId);
+      res.json(transcripts);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch transcripts" });
+    }
+  });
+
+  app.post("/api/meetings/:meetingId/transcripts", requireAuth, async (req, res) => {
+    try {
+      const data = insertMeetingTranscriptSchema.parse({
+        ...req.body,
+        meetingId: req.params.meetingId,
+      });
+      const transcript = await storage.createMeetingTranscript(data);
+      res.status(201).json(transcript);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create transcript" });
+    }
+  });
+
+  // Meeting Decisions
+  app.get("/api/meetings/:meetingId/decisions", requireAuth, async (req, res) => {
+    try {
+      const decisions = await storage.getMeetingDecisionsByMeeting(req.params.meetingId);
+      res.json(decisions);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch meeting decisions" });
+    }
+  });
+
+  app.post("/api/meetings/:meetingId/decisions", requireAuth, async (req, res) => {
+    try {
+      const data = insertMeetingDecisionSchema.parse({
+        ...req.body,
+        meetingId: req.params.meetingId,
+      });
+      const decision = await storage.createMeetingDecision(data);
+      res.status(201).json(decision);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create meeting decision" });
+    }
+  });
+
+  app.patch("/api/meetings/:meetingId/decisions/:id", requireAuth, async (req, res) => {
+    try {
+      const decision = await storage.updateMeetingDecision(req.params.id, req.body);
+      if (!decision) {
+        return res.status(404).json({ error: "Decision not found" });
+      }
+      res.json(decision);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update decision" });
+    }
+  });
+
+  // Meeting Action Items
+  app.get("/api/meetings/:meetingId/action-items", requireAuth, async (req, res) => {
+    try {
+      const actionItems = await storage.getActionItemsByMeeting(req.params.meetingId);
+      res.json(actionItems);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch action items" });
+    }
+  });
+
+  app.get("/api/action-items", requireAuth, async (req, res) => {
+    try {
+      const actionItems = await storage.getAllActionItems();
+      res.json(actionItems);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch all action items" });
+    }
+  });
+
+  app.post("/api/meetings/:meetingId/action-items", requireAuth, async (req, res) => {
+    try {
+      const data = insertMeetingActionItemSchema.parse({
+        ...req.body,
+        meetingId: req.params.meetingId,
+      });
+      const actionItem = await storage.createMeetingActionItem(data);
+      res.status(201).json(actionItem);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create action item" });
+    }
+  });
+
+  app.patch("/api/meetings/:meetingId/action-items/:id", requireAuth, async (req, res) => {
+    try {
+      const actionItem = await storage.updateMeetingActionItem(req.params.id, req.body);
+      if (!actionItem) {
+        return res.status(404).json({ error: "Action item not found" });
+      }
+      res.json(actionItem);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update action item" });
+    }
+  });
+
+  // Parking Lot Items
+  app.get("/api/meetings/:meetingId/parking-lot", requireAuth, async (req, res) => {
+    try {
+      const items = await storage.getParkingLotItemsByMeeting(req.params.meetingId);
+      res.json(items);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch parking lot items" });
+    }
+  });
+
+  app.post("/api/meetings/:meetingId/parking-lot", requireAuth, async (req, res) => {
+    try {
+      const data = insertParkingLotItemSchema.parse({
+        ...req.body,
+        meetingId: req.params.meetingId,
+      });
+      const item = await storage.createParkingLotItem(data);
+      res.status(201).json(item);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create parking lot item" });
+    }
+  });
+
+  app.patch("/api/meetings/:meetingId/parking-lot/:id", requireAuth, async (req, res) => {
+    try {
+      const item = await storage.updateParkingLotItem(req.params.id, req.body);
+      if (!item) {
+        return res.status(404).json({ error: "Parking lot item not found" });
+      }
+      res.json(item);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update parking lot item" });
+    }
+  });
+
+  // Meeting Evaluations (Quick Evaluation for meeting vs async)
+  app.post("/api/meeting-evaluations", requireAuth, async (req, res) => {
+    try {
+      const data = insertMeetingEvaluationSchema.parse({
+        ...req.body,
+        createdBy: req.session.userId,
+      });
+      const evaluation = await storage.createMeetingEvaluation(data);
+      res.status(201).json(evaluation);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: "Failed to create meeting evaluation" });
+    }
+  });
+
+  // ============================================
+  // MEETING OS AI ENDPOINTS
+  // ============================================
+
+  // Quick Evaluation: Should this be a meeting?
+  app.post("/api/meetings/ai/evaluate-necessity", requireAuth, async (req, res) => {
+    try {
+      const { topic, purpose, urgency, stakeholderCount, complexityLevel, requiresRealTimeCollaboration, hasPredefinedOptions } = req.body;
+      
+      const result = await meetingAI.evaluateMeetingNecessity(
+        {
+          topic,
+          purpose,
+          urgency,
+          stakeholderCount: stakeholderCount || 1,
+          complexityLevel: complexityLevel || "MEDIUM",
+          requiresRealTimeCollaboration: requiresRealTimeCollaboration || false,
+          hasPredefinedOptions: hasPredefinedOptions || false,
+        },
+        null,
+        req.session.userId!
+      );
+      
+      res.json(result);
+    } catch (error) {
+      console.error("AI evaluation failed:", error);
+      res.status(500).json({ error: "Failed to evaluate meeting necessity" });
+    }
+  });
+
+  // Generate AI Agenda
+  app.post("/api/meetings/:meetingId/ai/generate-agenda", requireAuth, async (req, res) => {
+    try {
+      const meeting = await storage.getMeeting(req.params.meetingId);
+      if (!meeting) {
+        return res.status(404).json({ error: "Meeting not found" });
+      }
+      
+      const { objectives, participants, linkedContext } = req.body;
+      
+      const agendaItems = await meetingAI.generateAgenda(
+        {
+          meetingType: meeting.meetingType,
+          purpose: meeting.purpose,
+          objectives,
+          durationMinutes: meeting.duration,
+          participants,
+          linkedContext,
+        },
+        req.params.meetingId,
+        req.session.userId!
+      );
+      
+      res.json(agendaItems);
+    } catch (error) {
+      console.error("AI agenda generation failed:", error);
+      res.status(500).json({ error: "Failed to generate agenda" });
+    }
+  });
+
+  // Generate AI Strawman Document
+  app.post("/api/meetings/:meetingId/ai/generate-strawman", requireAuth, async (req, res) => {
+    try {
+      const meeting = await storage.getMeeting(req.params.meetingId);
+      if (!meeting) {
+        return res.status(404).json({ error: "Meeting not found" });
+      }
+      
+      const { objectives, backgroundContext, linkedInitiative, linkedRisks, linkedDecisions } = req.body;
+      
+      const strawman = await meetingAI.generateStrawman(
+        {
+          meetingType: meeting.meetingType,
+          purpose: meeting.purpose,
+          objectives,
+          backgroundContext,
+          linkedInitiative,
+          linkedRisks,
+          linkedDecisions,
+        },
+        req.params.meetingId,
+        req.session.userId!
+      );
+      
+      res.json(strawman);
+    } catch (error) {
+      console.error("AI strawman generation failed:", error);
+      res.status(500).json({ error: "Failed to generate strawman document" });
+    }
+  });
+
+  // Extract from Transcript
+  app.post("/api/meetings/:meetingId/ai/extract-from-transcript", requireAuth, async (req, res) => {
+    try {
+      const meeting = await storage.getMeeting(req.params.meetingId);
+      if (!meeting) {
+        return res.status(404).json({ error: "Meeting not found" });
+      }
+      
+      const { transcriptText } = req.body;
+      if (!transcriptText) {
+        return res.status(400).json({ error: "Transcript text is required" });
+      }
+      
+      const agendaItems = await storage.getAgendaItemsByMeeting(req.params.meetingId);
+      
+      const result = await meetingAI.extractFromTranscript(
+        {
+          transcriptText,
+          meetingType: meeting.meetingType,
+          meetingPurpose: meeting.purpose,
+          agendaItems: agendaItems.map(a => a.topic),
+        },
+        req.params.meetingId,
+        req.session.userId!
+      );
+      
+      res.json(result);
+    } catch (error) {
+      console.error("AI transcript extraction failed:", error);
+      res.status(500).json({ error: "Failed to extract from transcript" });
+    }
+  });
+
+  // Generate Follow-up Draft (Tier 2 - requires approval)
+  app.post("/api/meetings/:meetingId/ai/generate-follow-up", requireAuth, async (req, res) => {
+    try {
+      const meeting = await storage.getMeeting(req.params.meetingId);
+      if (!meeting) {
+        return res.status(404).json({ error: "Meeting not found" });
+      }
+      
+      const [participants, decisions, actionItems, parkingLot] = await Promise.all([
+        storage.getParticipantsByMeeting(req.params.meetingId),
+        storage.getMeetingDecisionsByMeeting(req.params.meetingId),
+        storage.getActionItemsByMeeting(req.params.meetingId),
+        storage.getParkingLotItemsByMeeting(req.params.meetingId),
+      ]);
+      
+      const result = await meetingAI.generateFollowUpDraft(
+        {
+          meetingTitle: meeting.title,
+          meetingType: meeting.meetingType,
+          meetingDate: meeting.scheduledAt || meeting.createdAt || new Date(),
+          attendees: participants.map(p => p.externalName || "Unknown"),
+          decisions: decisions.map(d => ({
+            title: d.decisionText,
+            description: d.context || "",
+            outcome: d.status,
+          })),
+          actionItems: actionItems.map(a => ({
+            description: a.description,
+            assignee: a.owner || undefined,
+            dueDate: a.dueDate?.toISOString() || undefined,
+          })),
+          parkingLotItems: parkingLot.map(p => ({ topic: p.topic })),
+        },
+        req.params.meetingId,
+        req.session.userId!
+      );
+      
+      res.json(result);
+    } catch (error) {
+      console.error("AI follow-up generation failed:", error);
+      res.status(500).json({ error: "Failed to generate follow-up" });
+    }
+  });
+
+  // Agentic Action Logs
+  app.get("/api/meetings/:meetingId/agentic-logs", requireAuth, async (req, res) => {
+    try {
+      const logs = await storage.getAgenticActionLogsByMeeting(req.params.meetingId);
+      res.json(logs);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch agentic action logs" });
+    }
+  });
+
+  app.post("/api/agentic-actions/:id/approve", requireAdmin, async (req, res) => {
+    try {
+      const log = await meetingAI.approveAgenticAction(req.params.id, req.session.userId!);
+      if (!log) {
+        return res.status(404).json({ error: "Action log not found" });
+      }
+      res.json(log);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to approve agentic action" });
+    }
+  });
+
+  app.post("/api/agentic-actions/:id/reject", requireAdmin, async (req, res) => {
+    try {
+      const log = await meetingAI.rejectAgenticAction(req.params.id, req.session.userId!);
+      if (!log) {
+        return res.status(404).json({ error: "Action log not found" });
+      }
+      res.json(log);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to reject agentic action" });
+    }
+  });
+
+  // ============================================
+  // INTEGRATION CONNECTORS
+  // ============================================
+
+  app.get("/api/integrations/connectors", requireAuth, async (req, res) => {
+    try {
+      const connectors = await storage.getAllConnectors();
+      res.json(connectors);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch connectors" });
+    }
+  });
+
+  app.post("/api/integrations/connectors/:provider/initialize", requireAdmin, async (req, res) => {
+    try {
+      const provider = req.params.provider.toUpperCase() as "MICROSOFT" | "GOOGLE" | "SLACK" | "OTTER";
+      const result = await initializeConnector(provider, req.session.userId!);
+      res.json(result);
+    } catch (error) {
+      console.error("Failed to initialize connector:", error);
+      res.status(500).json({ error: "Failed to initialize connector" });
+    }
+  });
+
+  app.get("/api/integrations/microsoft/callback", async (req, res) => {
+    try {
+      const { code, state } = req.query;
+      if (!code || !state) {
+        return res.redirect("/?integration=error&message=missing_params");
+      }
+      
+      await completeOAuthFlow("MICROSOFT", state as string, code as string, req.session.userId || "system");
+      res.redirect("/?integration=success&provider=microsoft");
+    } catch (error) {
+      console.error("Microsoft OAuth callback failed:", error);
+      res.redirect("/?integration=error&message=oauth_failed");
+    }
+  });
+
+  app.post("/api/integrations/connectors/:id/disconnect", requireAdmin, async (req, res) => {
+    try {
+      await disconnectConnector(req.params.id);
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to disconnect connector" });
+    }
+  });
+
+  // ============================================
+  // ENGAGEMENTS MODULE
+  // ============================================
+
+  // Engagements CRUD
+  app.get("/api/engagements", requireAuth, async (req, res) => {
+    try {
+      const engagements = await storage.getAllEngagements();
+      res.json(engagements);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch engagements" });
+    }
+  });
+
+  app.get("/api/engagements/active", requireAuth, async (req, res) => {
+    try {
+      const engagements = await storage.getActiveEngagements();
+      res.json(engagements);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch active engagements" });
+    }
+  });
+
+  app.get("/api/engagements/next-code", requireAuth, async (req, res) => {
+    try {
+      const code = await storage.getNextEngagementCode();
+      res.json({ code });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to generate code" });
+    }
+  });
+
+  app.get("/api/engagements/:id", requireAuth, async (req, res) => {
+    try {
+      const engagement = await storage.getEngagement(req.params.id);
+      if (!engagement) {
+        return res.status(404).json({ error: "Engagement not found" });
+      }
+      res.json(engagement);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch engagement" });
+    }
+  });
+
+  app.post("/api/engagements", requireAuth, async (req, res) => {
+    try {
+      const code = await storage.getNextEngagementCode();
+      const parsed = insertEngagementSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const engagement = await storage.createEngagement({ ...parsed.data, code });
+      res.status(201).json(engagement);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create engagement" });
+    }
+  });
+
+  app.patch("/api/engagements/:id", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementSchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const engagement = await storage.updateEngagement(req.params.id, parsed.data);
+      if (!engagement) {
+        return res.status(404).json({ error: "Engagement not found" });
+      }
+      res.json(engagement);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update engagement" });
+    }
+  });
+
+  app.delete("/api/engagements/:id", requireAdmin, async (req, res) => {
+    try {
+      await storage.deleteEngagement(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete engagement" });
+    }
+  });
+
+  app.post("/api/engagements/:id/compute-health", requireAuth, async (req, res) => {
+    try {
+      const engagement = await storage.getEngagement(req.params.id);
+      if (!engagement) {
+        return res.status(404).json({ error: "Engagement not found" });
+      }
+
+      const [milestones, actionItems, decisions, risks, sessions, feedback, deliverables] = await Promise.all([
+        storage.getMilestonesByEngagement(req.params.id),
+        storage.getActionItemsByEngagement(req.params.id),
+        storage.getDecisionsByEngagement(req.params.id),
+        storage.getRisksByEngagement(req.params.id),
+        storage.getSessionsByEngagement(req.params.id),
+        storage.getFeedbackByEngagement(req.params.id),
+        storage.getDeliverablesByEngagement(req.params.id),
+      ]);
+
+      const healthResult = computeEngagementHealth({
+        engagement,
+        milestones,
+        actionItems,
+        decisions,
+        risks,
+        sessions,
+        feedback,
+        deliverables,
+      });
+
+      const updatedEngagement = await storage.updateEngagement(req.params.id, {
+        rag: healthResult.rag,
+        healthReason: healthResult.reason,
+        lastSweepAt: new Date(),
+      });
+
+      res.json({ ...healthResult, engagement: updatedEngagement });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to compute engagement health" });
+    }
+  });
+
+  // Engagement RACI
+  app.get("/api/engagements/:engagementId/raci", requireAuth, async (req, res) => {
+    try {
+      const raci = await storage.getRaciByEngagement(req.params.engagementId);
+      res.json(raci);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch RACI" });
+    }
+  });
+
+  app.post("/api/engagements/:engagementId/raci", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementRaciSchema.safeParse({ ...req.body, engagementId: req.params.engagementId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const raci = await storage.createEngagementRaci(parsed.data);
+      res.status(201).json(raci);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create RACI" });
+    }
+  });
+
+  app.patch("/api/engagement-raci/:id", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementRaciSchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const raci = await storage.updateEngagementRaci(req.params.id, parsed.data);
+      if (!raci) {
+        return res.status(404).json({ error: "RACI not found" });
+      }
+      res.json(raci);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update RACI" });
+    }
+  });
+
+  app.delete("/api/engagement-raci/:id", requireAuth, async (req, res) => {
+    try {
+      await storage.deleteEngagementRaci(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete RACI" });
+    }
+  });
+
+  // Engagement Milestones
+  app.get("/api/engagements/:engagementId/milestones", requireAuth, async (req, res) => {
+    try {
+      const milestones = await storage.getMilestonesByEngagement(req.params.engagementId);
+      res.json(milestones);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch milestones" });
+    }
+  });
+
+  app.post("/api/engagements/:engagementId/milestones", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementMilestoneSchema.safeParse({ ...req.body, engagementId: req.params.engagementId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const milestone = await storage.createEngagementMilestone(parsed.data);
+      res.status(201).json(milestone);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create milestone" });
+    }
+  });
+
+  app.patch("/api/engagement-milestones/:id", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementMilestoneSchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const milestone = await storage.updateEngagementMilestone(req.params.id, parsed.data);
+      if (!milestone) {
+        return res.status(404).json({ error: "Milestone not found" });
+      }
+      res.json(milestone);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update milestone" });
+    }
+  });
+
+  app.delete("/api/engagement-milestones/:id", requireAuth, async (req, res) => {
+    try {
+      await storage.deleteEngagementMilestone(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete milestone" });
+    }
+  });
+
+  // Engagement Gates
+  app.get("/api/engagements/:engagementId/gates", requireAuth, async (req, res) => {
+    try {
+      const gates = await storage.getGatesByEngagement(req.params.engagementId);
+      res.json(gates);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch gates" });
+    }
+  });
+
+  app.post("/api/engagements/:engagementId/gates", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementGateSchema.safeParse({ ...req.body, engagementId: req.params.engagementId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const gate = await storage.createEngagementGate(parsed.data);
+      res.status(201).json(gate);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create gate" });
+    }
+  });
+
+  app.patch("/api/engagement-gates/:id", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementGateSchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const gate = await storage.updateEngagementGate(req.params.id, parsed.data);
+      if (!gate) {
+        return res.status(404).json({ error: "Gate not found" });
+      }
+      res.json(gate);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update gate" });
+    }
+  });
+
+  app.delete("/api/engagement-gates/:id", requireAuth, async (req, res) => {
+    try {
+      await storage.deleteEngagementGate(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete gate" });
+    }
+  });
+
+  // Engagement Risks
+  app.get("/api/engagements/:engagementId/risks", requireAuth, async (req, res) => {
+    try {
+      const risks = await storage.getRisksByEngagement(req.params.engagementId);
+      res.json(risks);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch risks" });
+    }
+  });
+
+  app.post("/api/engagements/:engagementId/risks", requireAuth, async (req, res) => {
+    try {
+      const code = await storage.getNextEngagementRiskCode(req.params.engagementId);
+      const parsed = insertEngagementRiskSchema.safeParse({ ...req.body, engagementId: req.params.engagementId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const risk = await storage.createEngagementRisk({ ...parsed.data, code });
+      res.status(201).json(risk);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create risk" });
+    }
+  });
+
+  app.patch("/api/engagement-risks/:id", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementRiskSchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const risk = await storage.updateEngagementRisk(req.params.id, parsed.data);
+      if (!risk) {
+        return res.status(404).json({ error: "Risk not found" });
+      }
+      res.json(risk);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update risk" });
+    }
+  });
+
+  app.delete("/api/engagement-risks/:id", requireAuth, async (req, res) => {
+    try {
+      await storage.deleteEngagementRisk(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete risk" });
+    }
+  });
+
+  // Engagement Decisions
+  app.get("/api/engagements/:engagementId/decisions", requireAuth, async (req, res) => {
+    try {
+      const decisions = await storage.getDecisionsByEngagement(req.params.engagementId);
+      res.json(decisions);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch decisions" });
+    }
+  });
+
+  app.post("/api/engagements/:engagementId/decisions", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementDecisionSchema.safeParse({ ...req.body, engagementId: req.params.engagementId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const decision = await storage.createEngagementDecision(parsed.data);
+      res.status(201).json(decision);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create decision" });
+    }
+  });
+
+  app.patch("/api/engagement-decisions/:id", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementDecisionSchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const decision = await storage.updateEngagementDecision(req.params.id, parsed.data);
+      if (!decision) {
+        return res.status(404).json({ error: "Decision not found" });
+      }
+      res.json(decision);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update decision" });
+    }
+  });
+
+  app.delete("/api/engagement-decisions/:id", requireAuth, async (req, res) => {
+    try {
+      await storage.deleteEngagementDecision(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete decision" });
+    }
+  });
+
+  // Engagement Deliverables
+  app.get("/api/engagements/:engagementId/deliverables", requireAuth, async (req, res) => {
+    try {
+      const deliverables = await storage.getDeliverablesByEngagement(req.params.engagementId);
+      res.json(deliverables);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch deliverables" });
+    }
+  });
+
+  app.post("/api/engagements/:engagementId/deliverables", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementDeliverableSchema.safeParse({ ...req.body, engagementId: req.params.engagementId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const deliverable = await storage.createEngagementDeliverable(parsed.data);
+      res.status(201).json(deliverable);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create deliverable" });
+    }
+  });
+
+  app.patch("/api/engagement-deliverables/:id", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementDeliverableSchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const deliverable = await storage.updateEngagementDeliverable(req.params.id, parsed.data);
+      if (!deliverable) {
+        return res.status(404).json({ error: "Deliverable not found" });
+      }
+      res.json(deliverable);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update deliverable" });
+    }
+  });
+
+  app.delete("/api/engagement-deliverables/:id", requireAuth, async (req, res) => {
+    try {
+      await storage.deleteEngagementDeliverable(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete deliverable" });
+    }
+  });
+
+  // Engagement Sessions
+  app.get("/api/engagements/:engagementId/sessions", requireAuth, async (req, res) => {
+    try {
+      const sessions = await storage.getSessionsByEngagement(req.params.engagementId);
+      res.json(sessions);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch sessions" });
+    }
+  });
+
+  app.get("/api/engagement-sessions/:id", requireAuth, async (req, res) => {
+    try {
+      const session = await storage.getSession(req.params.id);
+      if (!session) {
+        return res.status(404).json({ error: "Session not found" });
+      }
+      res.json(session);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch session" });
+    }
+  });
+
+  app.post("/api/engagements/:engagementId/sessions", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementSessionSchema.safeParse({ ...req.body, engagementId: req.params.engagementId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const session = await storage.createEngagementSession(parsed.data);
+      res.status(201).json(session);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create session" });
+    }
+  });
+
+  app.patch("/api/engagement-sessions/:id", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementSessionSchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const session = await storage.updateEngagementSession(req.params.id, parsed.data);
+      if (!session) {
+        return res.status(404).json({ error: "Session not found" });
+      }
+      res.json(session);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update session" });
+    }
+  });
+
+  app.delete("/api/engagement-sessions/:id", requireAuth, async (req, res) => {
+    try {
+      await storage.deleteEngagementSession(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete session" });
+    }
+  });
+
+  // Engagement Action Items
+  app.get("/api/engagements/:engagementId/action-items", requireAuth, async (req, res) => {
+    try {
+      const actionItems = await storage.getActionItemsByEngagement(req.params.engagementId);
+      res.json(actionItems);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch action items" });
+    }
+  });
+
+  app.get("/api/engagement-action-items/blocked", requireAuth, async (req, res) => {
+    try {
+      const blockedItems = await storage.getBlockedActionItems();
+      res.json(blockedItems);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch blocked action items" });
+    }
+  });
+
+  app.get("/api/engagement-sessions/:sessionId/action-items", requireAuth, async (req, res) => {
+    try {
+      const actionItems = await storage.getActionItemsBySession(req.params.sessionId);
+      res.json(actionItems);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch session action items" });
+    }
+  });
+
+  app.post("/api/engagements/:engagementId/action-items", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementActionItemSchema.safeParse({ ...req.body, engagementId: req.params.engagementId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const actionItem = await storage.createEngagementActionItem(parsed.data);
+      res.status(201).json(actionItem);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create action item" });
+    }
+  });
+
+  app.patch("/api/engagement-action-items/:id", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementActionItemSchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const actionItem = await storage.updateEngagementActionItem(req.params.id, parsed.data);
+      if (!actionItem) {
+        return res.status(404).json({ error: "Action item not found" });
+      }
+      res.json(actionItem);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update action item" });
+    }
+  });
+
+  app.delete("/api/engagement-action-items/:id", requireAuth, async (req, res) => {
+    try {
+      await storage.deleteEngagementActionItem(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete action item" });
+    }
+  });
+
+  // Engagement Feedback
+  app.get("/api/engagements/:engagementId/feedback", requireAuth, async (req, res) => {
+    try {
+      const feedback = await storage.getFeedbackByEngagement(req.params.engagementId);
+      res.json(feedback);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch feedback" });
+    }
+  });
+
+  app.get("/api/engagement-sessions/:sessionId/feedback", requireAuth, async (req, res) => {
+    try {
+      const feedback = await storage.getFeedbackBySession(req.params.sessionId);
+      res.json(feedback);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch session feedback" });
+    }
+  });
+
+  app.post("/api/engagements/:engagementId/feedback", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementFeedbackSchema.safeParse({ ...req.body, engagementId: req.params.engagementId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const feedback = await storage.createEngagementFeedback(parsed.data);
+      res.status(201).json(feedback);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create feedback" });
+    }
+  });
+
+  app.patch("/api/engagement-feedback/:id", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementFeedbackSchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const feedback = await storage.updateEngagementFeedback(req.params.id, parsed.data);
+      if (!feedback) {
+        return res.status(404).json({ error: "Feedback not found" });
+      }
+      res.json(feedback);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update feedback" });
+    }
+  });
+
+  app.delete("/api/engagement-feedback/:id", requireAuth, async (req, res) => {
+    try {
+      await storage.deleteEngagementFeedback(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete feedback" });
+    }
+  });
+
+  // Engagement Comms Log
+  app.get("/api/engagements/:engagementId/comms-log", requireAuth, async (req, res) => {
+    try {
+      const commsLog = await storage.getCommsLogByEngagement(req.params.engagementId);
+      res.json(commsLog);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch comms log" });
+    }
+  });
+
+  app.post("/api/engagements/:engagementId/comms-log", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementCommsLogSchema.safeParse({ ...req.body, engagementId: req.params.engagementId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const entry = await storage.createEngagementCommsLog(parsed.data);
+      res.status(201).json(entry);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create comms log entry" });
+    }
+  });
+
+  app.patch("/api/engagement-comms-log/:id", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementCommsLogSchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const entry = await storage.updateEngagementCommsLog(req.params.id, parsed.data);
+      if (!entry) {
+        return res.status(404).json({ error: "Comms log entry not found" });
+      }
+      res.json(entry);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update comms log entry" });
+    }
+  });
+
+  app.delete("/api/engagement-comms-log/:id", requireAuth, async (req, res) => {
+    try {
+      await storage.deleteEngagementCommsLog(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete comms log entry" });
+    }
+  });
+
+  // Engagement Snapshots
+  app.get("/api/engagements/:engagementId/snapshots", requireAuth, async (req, res) => {
+    try {
+      const snapshots = await storage.getSnapshotsByEngagement(req.params.engagementId);
+      res.json(snapshots);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch snapshots" });
+    }
+  });
+
+  app.post("/api/engagements/:engagementId/snapshots", requireAuth, async (req, res) => {
+    try {
+      const parsed = insertEngagementSnapshotSchema.safeParse({ ...req.body, engagementId: req.params.engagementId });
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const snapshot = await storage.createEngagementSnapshot(parsed.data);
+      res.status(201).json(snapshot);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create snapshot" });
+    }
+  });
+
+  // Agent Runs
+  app.get("/api/agent-runs", requireAuth, async (req, res) => {
+    try {
+      const limit = parseInt(req.query.limit as string) || 20;
+      const runs = await storage.getRecentAgentRuns(limit);
+      res.json(runs);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch agent runs" });
+    }
+  });
+
+  app.get("/api/engagements/:engagementId/agent-runs", requireAuth, async (req, res) => {
+    try {
+      const runs = await storage.getAgentRunsByEngagement(req.params.engagementId);
+      res.json(runs);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch engagement agent runs" });
+    }
+  });
+
+  app.get("/api/agent-runs/:id", requireAuth, async (req, res) => {
+    try {
+      const run = await storage.getAgentRun(req.params.id);
+      if (!run) {
+        return res.status(404).json({ error: "Agent run not found" });
+      }
+      res.json(run);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch agent run" });
+    }
+  });
+
+  app.post("/api/agent-runs", requireAdmin, async (req, res) => {
+    try {
+      const parsed = insertAgentRunSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const run = await storage.createAgentRun(parsed.data);
+      res.status(201).json(run);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create agent run" });
+    }
+  });
+
+  app.patch("/api/agent-runs/:id", requireAdmin, async (req, res) => {
+    try {
+      const parsed = insertAgentRunSchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      const run = await storage.updateAgentRun(req.params.id, parsed.data);
+      if (!run) {
+        return res.status(404).json({ error: "Agent run not found" });
+      }
+      res.json(run);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update agent run" });
+    }
+  });
+
+  app.post("/api/agents/daily-sweep", requireAdmin, async (req, res) => {
+    try {
+      const result = await runDailySweep();
+      res.json(result);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to run daily sweep" });
+    }
+  });
+
+  app.post("/api/agents/weekly-update-batch", requireAdmin, async (req, res) => {
+    try {
+      const result = await runWeeklyUpdateBatch();
+      res.json(result);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to run weekly update batch" });
+    }
+  });
+
+  app.post("/api/engagements/:id/generate-weekly-update", requireAuth, async (req, res) => {
+    try {
+      const result = await generateWeeklyUpdate(req.params.id);
+      res.json(result);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to generate weekly update" });
+    }
+  });
+
+  app.post("/api/engagements/:id/generate-trainer-brief", requireAuth, async (req, res) => {
+    try {
+      const result = await generateTrainerBrief(req.params.id);
+      res.json(result);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to generate trainer brief" });
     }
   });
 

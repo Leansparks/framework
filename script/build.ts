@@ -1,6 +1,7 @@
 import { build as esbuild } from "esbuild";
 import { build as viteBuild } from "vite";
-import { rm, readFile } from "fs/promises";
+import { rm, readFile, copyFile } from "fs/promises";
+import { existsSync } from "fs";
 
 // server deps to bundle to reduce openat(2) syscalls
 // which helps cold start times
@@ -59,6 +60,12 @@ async function buildAll() {
     external: externals,
     logLevel: "info",
   });
+
+  // Copy db_export.json if it exists (for production seeding)
+  if (existsSync("db_export.json")) {
+    await copyFile("db_export.json", "dist/db_export.json");
+    console.log("copied db_export.json to dist/");
+  }
 }
 
 buildAll().catch((err) => {

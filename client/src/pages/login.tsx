@@ -3,7 +3,8 @@ import { useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Briefcase, Eye, EyeOff, Loader2 } from "lucide-react";
+import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { GovernanceLogo } from "@/components/layout/app-sidebar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,11 +55,11 @@ export default function LoginPage() {
       <div className="w-full max-w-md">
         <div className="flex flex-col items-center mb-8">
           <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-primary text-primary-foreground mb-4">
-            <Briefcase className="h-7 w-7" />
+            <GovernanceLogo className="h-9 w-9" />
           </div>
-          <h1 className="text-2xl font-bold text-center">UAE Portfolio OS</h1>
+          <h1 className="text-2xl font-bold text-center">Portfolio Governance Framework</h1>
           <p className="text-muted-foreground text-center mt-1">
-            Portfolio & Evaluation Management System
+            A structured methodology for evaluating, governing, and preparing initiatives for executive decision-making.
           </p>
         </div>
 
@@ -79,13 +80,17 @@ export default function LoginPage() {
                     <FormItem>
                       <FormLabel>Email</FormLabel>
                       <FormControl>
-                        <Input
-                          type="email"
-                          placeholder="your.email@example.com"
-                          autoComplete="email"
-                          data-testid="input-email"
-                          {...field}
-                        />
+                        <div className="flex items-center gap-2">
+                          <Input
+                            type="email"
+                            placeholder="your.email@example.com"
+                            autoComplete="email"
+                            data-testid="input-email"
+                            className="flex-1"
+                            {...field}
+                          />
+                          <div className="w-9" />
+                        </div>
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -99,19 +104,19 @@ export default function LoginPage() {
                     <FormItem>
                       <FormLabel>Password</FormLabel>
                       <FormControl>
-                        <div className="relative">
+                        <div className="flex items-center gap-2">
                           <Input
                             type={showPassword ? "text" : "password"}
                             placeholder="Enter your password"
                             autoComplete="current-password"
                             data-testid="input-password"
+                            className="flex-1"
                             {...field}
                           />
                           <Button
                             type="button"
                             variant="ghost"
                             size="icon"
-                            className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
                             onClick={() => setShowPassword(!showPassword)}
                             data-testid="button-toggle-password"
                           >

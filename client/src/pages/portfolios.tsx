@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Plus, Briefcase, FolderOpen } from "lucide-react";
+import { Plus, Briefcase, FolderOpen, Edit, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -36,9 +36,12 @@ export default function PortfoliosPage() {
   const { user } = useRequireAuth();
   const [, setLocation] = useLocation();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [editingPortfolio, setEditingPortfolio] = useState<Portfolio | null>(null);
+  const [deletingPortfolio, setDeletingPortfolio] = useState<Portfolio | null>(null);
   const { toast } = useToast();
 
   const isAdmin = user?.role === "SUPER_ADMIN" || user?.role === "ADMIN";
+  const isSuperAdmin = user?.role === "SUPER_ADMIN";
 
   const { data: portfolios, isLoading } = useQuery<Portfolio[]>({
     queryKey: ["/api/portfolios"],
@@ -79,6 +82,74 @@ export default function PortfoliosPage() {
     },
   });
 
+  const editForm = useForm<PortfolioForm>({
+    resolver: zodResolver(portfolioSchema),
+    defaultValues: {
+      name: "",
+      objective: "",
+      sponsor: "",
+      timeframe: "",
+      status: "NOT_STARTED",
+      rag: "GREEN",
+    },
+  });
+
+  useEffect(() => {
+    if (editingPortfolio) {
+      editForm.reset({
+        name: editingPortfolio.name,
+        objective: editingPortfolio.objective || "",
+        sponsor: editingPortfolio.sponsor || "",
+        timeframe: editingPortfolio.timeframe || "",
+        status: editingPortfolio.status,
+        rag: editingPortfolio.rag,
+      });
+    }
+  }, [editingPortfolio?.id, editForm]);
+
+  const updateMutation = useMutation({
+    mutationFn: async (data: PortfolioForm) => {
+      const response = await apiRequest("PATCH", `/api/portfolios/${editingPortfolio?.id}`, data);
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      setEditingPortfolio(null);
+      toast({
+        title: "Portfolio updated",
+        description: "The portfolio has been updated successfully.",
+      });
+    },
+    onError: () => {
+      toast({
+        variant: "destructive",
+        title: "Failed to update portfolio",
+        description: "Please try again later.",
+      });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest("DELETE", `/api/portfolios/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      setDeletingPortfolio(null);
+      toast({
+        title: "Portfolio deleted",
+        description: "The portfolio has been deleted successfully.",
+      });
+    },
+    onError: () => {
+      toast({
+        variant: "destructive",
+        title: "Failed to delete portfolio",
+        description: "Please try again later.",
+      });
+    },
+  });
+
   const columns: Column<Portfolio>[] = [
     {
       key: "name",
@@ -101,6 +172,7 @@ export default function PortfoliosPage() {
     {
       key: "objective",
       header: "Objective",
+      sortable: true,
       cell: (row) => (
         <span className="text-sm text-muted-foreground line-clamp-2">
           {row.objective || "-"}
@@ -110,6 +182,7 @@ export default function PortfoliosPage() {
     {
       key: "timeframe",
       header: "Timeframe",
+      sortable: true,
       cell: (row) => row.timeframe || "-",
     },
     {
@@ -134,6 +207,22 @@ export default function PortfoliosPage() {
         </span>
       ),
     },
+    ...(isAdmin ? [{
+      key: "actions" as const,
+      header: "Actions",
+      cell: (row: Portfolio) => (
+        <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
+          <Button size="icon" variant="ghost" onClick={() => setEditingPortfolio(row)} data-testid={`button-edit-portfolio-${row.id}`}>
+            <Edit className="h-4 w-4" />
+          </Button>
+          {isSuperAdmin && (
+            <Button size="icon" variant="ghost" onClick={() => setDeletingPortfolio(row)} data-testid={`button-delete-portfolio-${row.id}`}>
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+      ),
+    }] : []),
   ];
 
   if (isLoading) {
@@ -322,6 +411,155 @@ export default function PortfoliosPage() {
           </CardContent>
         </Card>
       )}
+
+      <Dialog open={!!editingPortfolio} onOpenChange={(open) => !open && setEditingPortfolio(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Edit Portfolio</DialogTitle>
+            <DialogDescription>
+              Update portfolio details.
+            </DialogDescription>
+          </DialogHeader>
+          <Form {...editForm}>
+            <form onSubmit={editForm.handleSubmit((data) => updateMutation.mutate(data))} className="space-y-4">
+              <FormField
+                control={editForm.control}
+                name="name"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Portfolio Name</FormLabel>
+                    <FormControl>
+                      <Input placeholder="Enter portfolio name" data-testid="input-edit-portfolio-name" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={editForm.control}
+                name="objective"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Objective</FormLabel>
+                    <FormControl>
+                      <Textarea placeholder="Describe the portfolio objective" data-testid="input-edit-portfolio-objective" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <div className="grid grid-cols-2 gap-4">
+                <FormField
+                  control={editForm.control}
+                  name="sponsor"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Sponsor</FormLabel>
+                      <FormControl>
+                        <Input placeholder="Portfolio sponsor" data-testid="input-edit-portfolio-sponsor" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={editForm.control}
+                  name="timeframe"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Timeframe</FormLabel>
+                      <FormControl>
+                        <Input placeholder="e.g., Q1 2025" data-testid="input-edit-portfolio-timeframe" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <FormField
+                  control={editForm.control}
+                  name="status"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Status</FormLabel>
+                      <Select onValueChange={field.onChange} value={field.value}>
+                        <FormControl>
+                          <SelectTrigger data-testid="select-edit-portfolio-status">
+                            <SelectValue placeholder="Select status" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          <SelectItem value="NOT_STARTED">Not Started</SelectItem>
+                          <SelectItem value="IN_PROGRESS">In Progress</SelectItem>
+                          <SelectItem value="ON_HOLD">On Hold</SelectItem>
+                          <SelectItem value="COMPLETED">Completed</SelectItem>
+                          <SelectItem value="CANCELLED">Cancelled</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={editForm.control}
+                  name="rag"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>RAG Status</FormLabel>
+                      <Select onValueChange={field.onChange} value={field.value}>
+                        <FormControl>
+                          <SelectTrigger data-testid="select-edit-portfolio-rag">
+                            <SelectValue placeholder="Select RAG" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          <SelectItem value="GREEN">Green</SelectItem>
+                          <SelectItem value="AMBER">Amber</SelectItem>
+                          <SelectItem value="RED">Red</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-4">
+                <Button type="button" variant="outline" onClick={() => setEditingPortfolio(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={updateMutation.isPending} data-testid="button-save-portfolio">
+                  {updateMutation.isPending ? "Saving..." : "Save Changes"}
+                </Button>
+              </div>
+            </form>
+          </Form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!deletingPortfolio} onOpenChange={(open) => !open && setDeletingPortfolio(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete Portfolio</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to delete "{deletingPortfolio?.name}"? This will also delete all initiatives, evaluations, and related data within this portfolio. This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2 pt-4">
+            <Button variant="outline" onClick={() => setDeletingPortfolio(null)}>
+              Cancel
+            </Button>
+            <Button 
+              variant="destructive" 
+              onClick={() => deletingPortfolio && deleteMutation.mutate(deletingPortfolio.id)}
+              disabled={deleteMutation.isPending}
+              data-testid="button-confirm-delete-portfolio"
+            >
+              {deleteMutation.isPending ? "Deleting..." : "Delete Portfolio"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

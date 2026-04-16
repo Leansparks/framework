@@ -10,7 +10,45 @@ Key capabilities include:
 - Risk, decision, and assumption registers
 - Decision gates for governance enforcement
 - Phase 0 consultancy document generation (Word/Excel exports)
+- **Meeting OS Module**: Structured meeting governance with AI assistance
 - RBAC with SUPER_ADMIN, ADMIN, and USER roles
+
+## Meeting OS Module
+
+The Meeting OS module provides structured meeting governance with AI-powered assistance for the organization.
+
+### Key Features
+- **Quick Evaluation**: AI-powered assessment of whether a topic needs a meeting or can be handled asynchronously
+- **Meeting Templates**: Reusable templates for common meeting types (Decision Gates, Risk Reviews, etc.)
+- **Strawman Documents**: AI-generated pre-meeting discussion documents
+- **Agenda Management**: Structured agendas with time allocations and presenter assignments
+- **Transcript Processing**: AI extraction of decisions, action items, and parking lot topics from meeting notes
+- **DARCI Follow-up**: Auto-generated meeting summaries and follow-up communications (Tier 2 approval required)
+
+### AI Tier System
+- **Tier 1 (Autonomous)**: Agenda generation, strawman creation, transcript extraction - runs automatically
+- **Tier 2 (Approval Required)**: Calendar invites, follow-up emails, external communications - requires human approval
+
+### Data Model
+- `meetings`: Core meeting records linked to portfolios/initiatives/evaluations
+- `meeting_templates`: Reusable meeting configurations
+- `meeting_participants`: DARCI role assignments per meeting
+- `meeting_agenda_items`: Ordered agenda with timeboxes
+- `strawman_documents`: Pre-meeting discussion documents
+- `meeting_transcripts`: Notes and transcripts from Otter/manual input
+- `meeting_decisions`: Decisions captured during meetings (syncs to main decisions register)
+- `meeting_action_items`: Follow-up tasks with owners and due dates
+- `parking_lot_items`: Topics deferred to future meetings
+- `agentic_action_logs`: Audit trail for AI operations
+- `integration_connectors`: External service connections (Microsoft, Google, Slack, Otter)
+
+### Frontend Pages
+- `/meetings`: Meeting list with filters and quick stats
+- `/meetings/evaluate`: Quick evaluation for meeting vs async decision
+- `/meetings/new`: Create new meeting with purpose requirement
+- `/meetings/templates`: Manage reusable meeting templates
+- `/meetings/:id`: Meeting detail with agenda, participants, decisions, actions
+- `/meetings/:id/transcript`: Transcript capture and AI extraction
 
 ## User Preferences
 

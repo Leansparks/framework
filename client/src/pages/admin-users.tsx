@@ -110,6 +110,7 @@ export default function AdminUsersPage() {
     {
       key: "user",
       header: "User",
+      sortable: true,
       cell: (row) => (
         <div className="flex items-center gap-3">
           <Avatar className="h-9 w-9">
@@ -148,6 +149,7 @@ export default function AdminUsersPage() {
     {
       key: "isActive",
       header: "Status",
+      sortable: true,
       cell: (row) => (
         <div className="flex items-center gap-2">
           {row.isActive ? (

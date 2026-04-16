@@ -1,0 +1,311 @@
+Your task is to extend the existing INITIATIVE model, logic, and UI to support missing but critical initiative-specific governance, decision, accountability, and synthesis capabilities, and to auto-populate a consulting-grade governance report using all available initiative data.
+
+All changes must be added at the INITIATIVE level (not portfolio-wide).
+
+CORE PRINCIPLE (MANDATORY)
+
+The system must automatically generate and synthesize as much content as possible using existing initiative data.
+Users should only be required to enter judgment or attestations—not repeat information already captured elsewhere.
+
+1. Executive Decision & Recommendation (AUTO-SYNTHESIZED + REQUIRED)
+
+Add an Executive Decision section under each initiative that includes:
+
+Decision status (Proceed / Proceed with Conditions / Do Not Proceed)
+
+Decision rationale (auto-generated draft, editable)
+
+Decision date (auto-generated)
+
+Decision owner
+
+Auto-populate logic:
+
+Pre-fill a recommended decision based on:
+
+Readiness score
+
+RAG status
+
+Red-line failures
+
+Open risks and blockers
+
+Auto-generate a draft rationale summarizing:
+
+Overall assessment
+
+Key strengths
+
+Key concerns
+
+Enforce:
+
+Governance gates cannot be passed without a confirmed decision.
+
+Governance reports cannot be generated without this section completed.
+
+2. Conditional Approval & Dependencies (AUTO-DERIVED)
+
+If “Proceed with Conditions” is selected:
+
+Automatically suggest conditions based on:
+
+Open high-severity risks
+
+Failed readiness criteria
+
+Missing evidence or attestations
+
+Each condition must include:
+
+Description (auto-generated, editable)
+
+Owner
+
+Due date
+
+Impact if unmet
+
+Status
+
+Conditions must:
+
+Affect readiness scoring
+
+Appear in initiative dashboards
+
+Be included in governance reports
+
+3. Accountability & Ownership (AUTO-LINKED)
+
+Add initiative-level ownership fields:
+
+Executive accountable owner
+
+Clinical owner (required for clinical / AI initiatives)
+
+Benefits owner
+
+Auto-populate logic:
+
+Default owners based on:
+
+Initiative type
+
+Reviewer roles
+
+Portfolio configuration
+
+Ownership must be referenced in:
+
+Governance gates
+
+Risks
+
+Benefits
+
+Reports
+
+4. Clinical Safety Attestation (AUTO-EVALUATED)
+
+For initiatives tagged as clinical, AI, or patient-impacting, add a mandatory Clinical Safety Attestation section.
+
+Attestation fields:
+
+Assistive vs autonomous confirmation
+
+Human override confirmation
+
+Downtime / fallback workflow confirmation
+
+Clinical validation status
+
+Auto-evaluation logic:
+
+Infer expected safety requirements from initiative type
+
+Flag missing or inconsistent attestations
+
+Automatically block readiness and reporting if red-line items are unmet
+
+5. Evidence & Confidence Level (AUTO-INFERRED)
+
+For each evaluation area and score:
+
+Add an Evidence Level indicator:
+
+Conceptual
+
+Pilot data
+
+Production reference
+
+Validated / peer-reviewed
+
+Auto-populate logic:
+
+Infer evidence level from:
+
+Attached artifacts
+
+Pilot status
+
+Vendor references
+
+Reviewer notes
+
+Display confidence indicators in:
+
+Initiative views
+
+Governance reports
+
+6. Reviewer Disagreement Explanation (AUTO-SUMMARIZED)
+
+When reviewer scores exceed a variance threshold:
+
+Automatically detect disagreement
+
+Auto-generate a Disagreement Summary that:
+
+Identifies affected criteria
+
+Summarizes differing perspectives
+
+Allow reviewers to edit or confirm the summary.
+
+Include this in:
+
+Risk views
+
+Governance reports
+
+7. Readiness Blockers (FULLY AUTO-GENERATED)
+
+Add an auto-generated Readiness Blockers section that consolidates:
+
+Missing mandatory initiative fields
+
+Unresolved red-line risks
+
+Failed safety attestations
+
+Missing required reviewers
+
+Open conditional approvals
+
+Unmet evidence thresholds
+
+Blockers must:
+
+Directly impact readiness score
+
+Drive RAG status
+
+Be summarized in executive outputs
+
+8. Benefits Ownership & Measurement Plan (AUTO-DRAFTED)
+
+Add a Benefits Realization section under the initiative.
+
+Auto-draft logic:
+
+Suggest benefits based on:
+
+Initiative type
+
+Strategic alignment scores
+
+Clinical vs operational focus
+
+Each benefit includes:
+
+Baseline (if available)
+
+Target
+
+Measurement timeframe
+
+Benefits owner
+
+Include benefits in:
+
+Readiness scoring
+
+Governance reports
+
+9. External Dependencies (AUTO-LINKED)
+
+Add an External Dependencies section.
+
+Auto-populate logic:
+
+Derive dependencies from:
+
+Vendor data
+
+Integration requirements
+
+Regulatory flags
+
+Link dependencies to:
+
+Risks
+
+Readiness blockers
+
+Conditional approvals
+
+10. Exit / Kill Criteria (AUTO-SUGGESTED)
+
+Add an Exit / Kill Criteria section.
+
+Auto-suggest criteria based on:
+
+Initiative type
+
+Risk profile
+
+Pilot vs scale status
+
+If criteria are met:
+
+Automatically flag the initiative
+
+Surface prominently in governance reports
+
+11. Governance Report Auto-Generation (MANDATORY)
+
+Ensure all initiative-level data and synthesized content:
+
+Auto-populate the “Initiative Governance Report”
+
+Generate executive-ready narrative text (not bullet dumps)
+
+Clearly state:
+
+Decision
+
+Rationale
+
+Risks
+
+Conditions
+
+Readiness blockers
+
+Constraints
+
+Do not redesign the application.
+
+Do not add portfolio-level versions of these features.
+
+Do not introduce new frameworks.
+
+Prefer inference and synthesis over new manual data entry.
+
+Goal
+
+The initiative should become self-explaining:
+at any point, an executive can open the initiative or its report and understand what it is, how safe it is, what’s blocking it, who owns it, and what decision is recommended—without additional analysis.

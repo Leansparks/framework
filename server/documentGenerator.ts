@@ -3,7 +3,7 @@ import ExcelJS from "exceljs";
 import archiver from "archiver";
 import { Writable, PassThrough } from "stream";
 import OpenAI from "openai";
-import type { Portfolio, Initiative, Risk, Stakeholder, Milestone, Decision, DecisionGate, Assumption } from "@shared/schema";
+import type { Portfolio, Initiative, Risk, Stakeholder, Milestone, Decision, DecisionGate, Assumption, InitiativeBenefit, ExternalDependency } from "@shared/schema";
 
 interface PortfolioData {
   portfolio: Portfolio;
@@ -1195,4 +1195,743 @@ export async function generateAllDocuments(data: PortfolioData): Promise<Buffer>
   return generateMasterDocument(data, aiContent);
 }
 
-export type { PortfolioData };
+interface GovernanceReportData {
+  initiative: Initiative;
+  conditionalApprovals: any[];
+  clinicalSafetyAttestations: any[];
+  benefits: any[];
+  externalDependencies: any[];
+  exitKillCriteria: any[];
+  risks: Risk[];
+  decisions: Decision[];
+  summary: {
+    blockersCount: number;
+    openConditions: number;
+    redLineRisks: number;
+    triggeredExitCriteria: number;
+    incompleteAttestations: number;
+    computedReadiness: number;
+  };
+}
+
+interface GovernanceNarrative {
+  executiveSummary: string;
+  clinicalSafetyNarrative: string;
+  riskAssessment: string;
+  benefitsRationale: string;
+  recommendation: string;
+}
+
+async function generateGovernanceNarrative(data: GovernanceReportData): Promise<GovernanceNarrative> {
+  const { initiative, conditionalApprovals, clinicalSafetyAttestations, benefits, exitKillCriteria, risks, summary } = data;
+
+  const prompt = `You are a healthcare governance consultant generating a professional Initiative Governance Report.
+
+INITIATIVE:
+- Title: ${initiative.title}
+- Code: ${initiative.code}
+- Problem: ${initiative.problem || "Not specified"}
+- Expected Outcomes: ${initiative.expectedOutcomes || "Not specified"}
+- Stage: ${initiative.stage}
+- Owner: ${initiative.owner || "Not specified"}
+- Executive Decision: ${(initiative as any).executiveDecision || "Not set"}
+- Manual Readiness: ${initiative.readiness}/5
+- Computed Readiness: ${summary.computedReadiness}/5
+
+BLOCKERS (${summary.blockersCount}):
+- Open Conditions: ${summary.openConditions}
+- Red-Line Risks: ${summary.redLineRisks}
+- Triggered Exit Criteria: ${summary.triggeredExitCriteria}
+- Incomplete Attestations: ${summary.incompleteAttestations}
+
+CONDITIONAL APPROVALS (${conditionalApprovals.length}):
+${conditionalApprovals.map(c => `- ${c.description} (${c.status})`).join("\n") || "None"}
+
+CLINICAL SAFETY ATTESTATIONS (${clinicalSafetyAttestations.length}):
+${clinicalSafetyAttestations.map(a => `- Framework: ${a.regulatoryFramework}, Complete: ${a.isComplete}`).join("\n") || "None"}
+
+BENEFITS (${benefits.length}):
+${benefits.map(b => `- ${b.benefitDescription} (${b.benefitCategory})`).join("\n") || "None"}
+
+EXIT CRITERIA (${exitKillCriteria.length}):
+${exitKillCriteria.map(e => `- ${e.criteriaDescription}: ${e.threshold} (Triggered: ${e.isTriggered})`).join("\n") || "None"}
+
+TOP RISKS:
+${risks.slice(0, 5).map(r => `- ${r.code}: ${r.risk} (Score: ${r.likelihood * r.impact})`).join("\n") || "None"}
+
+Generate a governance report narrative in JSON format:
+{
+  "executiveSummary": "2-3 paragraph executive summary of the initiative's governance status, including current decision status and readiness assessment",
+  "clinicalSafetyNarrative": "1-2 paragraphs describing the clinical safety posture, regulatory compliance status, and any safety concerns",
+  "riskAssessment": "1-2 paragraphs summarizing the risk profile and key mitigations required",
+  "benefitsRationale": "1 paragraph describing the expected benefits and value proposition",
+  "recommendation": "1 paragraph with a clear recommendation on proceeding, including any conditions that must be met"
+}
+
+IMPORTANT:
+- Use professional healthcare governance language
+- Be specific about blockers and conditions
+- Reference regulatory frameworks where applicable
+- Provide actionable recommendations`;
+
+  try {
+    const response = await openai.chat.completions.create({
+      model: "gpt-4o",
+      messages: [
+        {
+          role: "system",
+          content: "You are a professional healthcare governance consultant. Always respond with valid JSON only, no markdown formatting.",
+        },
+        { role: "user", content: prompt },
+      ],
+      temperature: 0.5,
+      max_tokens: 3000,
+    });
+
+    const content = response.choices[0]?.message?.content || "{}";
+    const cleanedContent = content.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
+    return JSON.parse(cleanedContent);
+  } catch (error) {
+    console.error("Governance narrative generation failed:", error);
+    return {
+      executiveSummary: "[AI narrative generation failed - please add executive summary manually]",
+      clinicalSafetyNarrative: "[Clinical safety assessment to be added by clinical officer]",
+      riskAssessment: "[Risk assessment to be added by risk manager]",
+      benefitsRationale: "[Benefits rationale to be added by project sponsor]",
+      recommendation: "[Recommendation to be determined by governance board]",
+    };
+  }
+}
+
+export async function generateGovernanceReport(data: GovernanceReportData): Promise<Buffer> {
+  const { initiative, conditionalApprovals, clinicalSafetyAttestations, benefits, externalDependencies, exitKillCriteria, risks, decisions, summary } = data;
+
+  const narrative = await generateGovernanceNarrative(data);
+
+  const getDecisionStatusText = (status?: string) => {
+    switch (status) {
+      case "PROCEED": return "PROCEED";
+      case "PROCEED_WITH_CONDITIONS": return "PROCEED WITH CONDITIONS";
+      case "DO_NOT_PROCEED": return "DO NOT PROCEED";
+      default: return "PENDING REVIEW";
+    }
+  };
+
+  const doc = new Document({
+    sections: [
+      {
+        properties: {},
+        children: [
+          new Paragraph({
+            children: [new TextRun({ text: "INITIATIVE GOVERNANCE REPORT", bold: true, size: 48 })],
+            heading: HeadingLevel.TITLE,
+            alignment: AlignmentType.CENTER,
+          }),
+          new Paragraph({
+            children: [new TextRun({ text: `${initiative.code}: ${initiative.title}`, size: 32, bold: true })],
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 200 },
+          }),
+          new Paragraph({
+            children: [
+              new TextRun({ text: `Generated: ${formatDate(new Date())}`, size: 20, italics: true }),
+            ],
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 600 },
+          }),
+
+          new Paragraph({
+            text: "1. Executive Summary",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Paragraph({
+            text: narrative.executiveSummary,
+            spacing: { after: 300 },
+          }),
+
+          new Paragraph({
+            text: "2. Decision Status",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Executive Decision", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: getDecisionStatusText((initiative as any).executiveDecision) })] }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Manual Readiness", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: `${initiative.readiness}/5` })] }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Computed Readiness", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: `${summary.computedReadiness}/5` })] }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Active Blockers", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: `${summary.blockersCount}` })] }),
+                ],
+              }),
+            ],
+          }),
+
+          new Paragraph({
+            text: "3. Clinical Safety Assessment",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Paragraph({
+            text: narrative.clinicalSafetyNarrative,
+            spacing: { after: 200 },
+          }),
+          ...(clinicalSafetyAttestations.length > 0 ? [
+            new Paragraph({
+              text: "3.1 Active Attestations",
+              heading: HeadingLevel.HEADING_2,
+              spacing: { before: 200, after: 100 },
+            }),
+            ...clinicalSafetyAttestations.map(a => new Paragraph({
+              text: `• ${a.regulatoryFramework}: ${a.isComplete ? "Complete" : "Incomplete"}`,
+              spacing: { after: 100 },
+            })),
+          ] : []),
+
+          new Paragraph({
+            text: "4. Conditional Approvals",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          ...(conditionalApprovals.length > 0 ? conditionalApprovals.map(c => new Paragraph({
+            text: `• ${c.description} - Status: ${c.status}${c.owner ? ` (Owner: ${c.owner})` : ""}`,
+            spacing: { after: 100 },
+          })) : [new Paragraph({ text: "No conditional approvals recorded." })]),
+
+          new Paragraph({
+            text: "5. Risk Assessment",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Paragraph({
+            text: narrative.riskAssessment,
+            spacing: { after: 200 },
+          }),
+          new Paragraph({
+            text: "5.1 Top Risks",
+            heading: HeadingLevel.HEADING_2,
+            spacing: { before: 200, after: 100 },
+          }),
+          ...risks.slice(0, 5).map(r => new Paragraph({
+            text: `• ${r.code}: ${r.risk} (Score: ${r.likelihood * r.impact})`,
+            spacing: { after: 100 },
+          })),
+
+          new Paragraph({
+            text: "6. Benefits Measurement",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Paragraph({
+            text: narrative.benefitsRationale,
+            spacing: { after: 200 },
+          }),
+          ...(benefits.length > 0 ? benefits.map(b => new Paragraph({
+            text: `• ${b.benefitDescription} (${b.benefitCategory}) - Target: ${b.target || "TBD"}`,
+            spacing: { after: 100 },
+          })) : [new Paragraph({ text: "No benefits defined." })]),
+
+          new Paragraph({
+            text: "7. Exit / Kill Criteria",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          ...(exitKillCriteria.length > 0 ? exitKillCriteria.map(e => new Paragraph({
+            text: `• ${e.criteriaDescription}: ${e.threshold}${e.isTriggered ? " [TRIGGERED]" : ""}`,
+            spacing: { after: 100 },
+          })) : [new Paragraph({ text: "No exit/kill criteria defined." })]),
+
+          new Paragraph({
+            text: "8. External Dependencies",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          ...(externalDependencies.length > 0 ? externalDependencies.map(d => new Paragraph({
+            text: `• ${d.description} (${d.dependencyType}): ${d.status}`,
+            spacing: { after: 100 },
+          })) : [new Paragraph({ text: "No external dependencies recorded." })]),
+
+          new Paragraph({
+            text: "9. Recommendation",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Paragraph({
+            text: narrative.recommendation,
+            spacing: { after: 300 },
+          }),
+
+          new Paragraph({
+            children: [
+              new TextRun({ text: "--- End of Report ---", italics: true, size: 18 }),
+            ],
+            alignment: AlignmentType.CENTER,
+            spacing: { before: 600 },
+          }),
+        ],
+      },
+    ],
+  });
+
+  return Packer.toBuffer(doc);
+}
+
+interface InitiativeReportData {
+  initiative: Initiative;
+  milestones: Milestone[];
+  decisionGates: DecisionGate[];
+  risks: Risk[];
+  decisions: Decision[];
+  assumptions: Assumption[];
+  benefits: InitiativeBenefit[];
+  externalDependencies: ExternalDependency[];
+}
+
+interface InitiativeNarrative {
+  executiveSummary: string;
+  problemStatement: string;
+  solutionApproach: string;
+  riskAssessment: string;
+  benefitsOverview: string;
+  recommendation: string;
+}
+
+async function generateInitiativeNarrative(data: InitiativeReportData): Promise<InitiativeNarrative> {
+  const { initiative, milestones, decisionGates, risks, decisions, assumptions, benefits } = data;
+
+  const prompt = `You are a healthcare project management consultant generating a professional Initiative Report.
+
+INITIATIVE:
+- Title: ${initiative.title}
+- Code: ${initiative.code}
+- Problem: ${initiative.problem || "Not specified"}
+- Target Users: ${initiative.targetUsers || "Not specified"}
+- Expected Outcomes: ${initiative.expectedOutcomes || "Not specified"}
+- Stage: ${initiative.stage}
+- Priority: P${initiative.priority}
+- Owner: ${initiative.owner || "Not specified"}
+- Status: ${initiative.status}
+- RAG: ${initiative.rag}
+
+OWNERSHIP:
+- Accountable: ${initiative.accountable || "Not specified"}
+- Responsible: ${initiative.responsible || "Not specified"}
+- Consulted: ${initiative.consulted || "Not specified"}
+- Informed: ${initiative.informed || "Not specified"}
+
+MILESTONES (${milestones.length}):
+${milestones.map(m => `- ${m.weekLabel}: ${m.deliverableName} (${m.status})`).join("\n") || "None defined"}
+
+DECISION GATES (${decisionGates.length}):
+${decisionGates.map(g => `- ${g.gateName}: ${g.decisionStatus}`).join("\n") || "None defined"}
+
+RISKS (${risks.length}):
+${risks.slice(0, 5).map(r => `- ${r.code}: ${r.risk} (Score: ${r.likelihood * r.impact})`).join("\n") || "None"}
+
+PENDING DECISIONS (${decisions.filter(d => d.status === "PENDING").length}):
+${decisions.filter(d => d.status === "PENDING").map(d => `- ${d.decisionNeeded}`).join("\n") || "None"}
+
+ASSUMPTIONS (${assumptions.length}):
+${assumptions.map(a => `- ${a.assumption} (${a.confidence} confidence, ${a.status})`).join("\n") || "None"}
+
+BENEFITS (${benefits.length}):
+${benefits.map(b => `- ${b.benefitDescription} (${b.benefitCategory})`).join("\n") || "None defined"}
+
+Generate an initiative report narrative in JSON format:
+{
+  "executiveSummary": "2-3 paragraph executive summary of the initiative including current status, key achievements, and next steps",
+  "problemStatement": "1-2 paragraphs describing the problem being solved and its impact on the organization",
+  "solutionApproach": "1-2 paragraphs describing the proposed solution and implementation approach",
+  "riskAssessment": "1-2 paragraphs summarizing the risk profile and key mitigations",
+  "benefitsOverview": "1 paragraph describing the expected benefits and value proposition",
+  "recommendation": "1 paragraph with a clear recommendation on next steps and priorities"
+}
+
+IMPORTANT:
+- Use professional healthcare project language
+- Be specific about milestones and progress
+- Reference the initiative stage appropriately
+- Provide actionable recommendations`;
+
+  try {
+    const response = await openai.chat.completions.create({
+      model: "gpt-4o",
+      messages: [
+        {
+          role: "system",
+          content: "You are a professional healthcare project consultant. Always respond with valid JSON only, no markdown formatting.",
+        },
+        { role: "user", content: prompt },
+      ],
+      temperature: 0.5,
+      max_tokens: 3000,
+    });
+
+    const content = response.choices[0]?.message?.content || "{}";
+    const cleanedContent = content.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
+    return JSON.parse(cleanedContent);
+  } catch (error) {
+    console.error("Initiative narrative generation failed:", error);
+    return {
+      executiveSummary: "[AI narrative generation failed - please add executive summary manually]",
+      problemStatement: "[Problem statement to be added by project lead]",
+      solutionApproach: "[Solution approach to be added by project lead]",
+      riskAssessment: "[Risk assessment to be added by risk manager]",
+      benefitsOverview: "[Benefits overview to be added by project sponsor]",
+      recommendation: "[Recommendation to be determined by project board]",
+    };
+  }
+}
+
+export async function generateInitiativeReport(data: InitiativeReportData): Promise<Buffer> {
+  const { initiative, milestones, decisionGates, risks, decisions, assumptions, benefits, externalDependencies } = data;
+
+  const narrative = await generateInitiativeNarrative(data);
+
+  const getStatusText = (status: string) => {
+    return status.replace(/_/g, " ");
+  };
+
+  const getRagColor = (rag: string) => {
+    switch (rag) {
+      case "RED": return "Red";
+      case "AMBER": return "Amber";
+      case "GREEN": return "Green";
+      default: return rag;
+    }
+  };
+
+  const doc = new Document({
+    sections: [
+      {
+        properties: {},
+        children: [
+          new Paragraph({
+            children: [new TextRun({ text: "INITIATIVE REPORT", bold: true, size: 48 })],
+            heading: HeadingLevel.TITLE,
+            alignment: AlignmentType.CENTER,
+          }),
+          new Paragraph({
+            children: [new TextRun({ text: `${initiative.code}: ${initiative.title}`, size: 32, bold: true })],
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 200 },
+          }),
+          new Paragraph({
+            children: [
+              new TextRun({ text: `Generated: ${formatDate(new Date())}`, size: 20, italics: true }),
+            ],
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 600 },
+          }),
+
+          new Paragraph({
+            text: "1. Executive Summary",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Paragraph({
+            text: narrative.executiveSummary,
+            spacing: { after: 300 },
+          }),
+
+          new Paragraph({
+            text: "2. Initiative Overview",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Code", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: initiative.code })] }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Title", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: initiative.title })] }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Stage", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: getStatusText(initiative.stage) })] }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Priority", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: `P${initiative.priority}` })] }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "RAG Status", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: getRagColor(initiative.rag) })] }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Owner", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: initiative.owner || "TBD" })] }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Start Date", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: formatDate(initiative.startDate) })] }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Due Date", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: formatDate(initiative.dueDate) })] }),
+                ],
+              }),
+            ],
+          }),
+
+          new Paragraph({
+            text: "3. Problem Statement",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Paragraph({
+            text: initiative.problem || "[No problem statement defined]",
+            spacing: { after: 200 },
+          }),
+          new Paragraph({
+            text: narrative.problemStatement,
+            spacing: { after: 300 },
+          }),
+
+          new Paragraph({
+            text: "4. Target Users & Expected Outcomes",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Paragraph({
+            text: `Target Users: ${initiative.targetUsers || "Not specified"}`,
+            spacing: { after: 100 },
+          }),
+          new Paragraph({
+            text: `Expected Outcomes: ${initiative.expectedOutcomes || "Not specified"}`,
+            spacing: { after: 300 },
+          }),
+
+          new Paragraph({
+            text: "5. RACI Assignment",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Accountable", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: initiative.accountable || "TBD" })] }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Responsible", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: initiative.responsible || "TBD" })] }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Consulted", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: initiative.consulted || "TBD" })] }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({ children: [new Paragraph({ text: "Informed", bold: true } as any)] }),
+                  new TableCell({ children: [new Paragraph({ text: initiative.informed || "TBD" })] }),
+                ],
+              }),
+            ],
+          }),
+
+          new Paragraph({
+            text: "6. Solution Approach",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Paragraph({
+            text: narrative.solutionApproach,
+            spacing: { after: 300 },
+          }),
+
+          new Paragraph({
+            text: "7. Milestones & Timeline",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          ...(milestones.length > 0 ? [
+            new Table({
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              rows: [
+                new TableRow({
+                  children: [
+                    new TableCell({ children: [new Paragraph({ text: "Week", bold: true } as any)] }),
+                    new TableCell({ children: [new Paragraph({ text: "Deliverable", bold: true } as any)] }),
+                    new TableCell({ children: [new Paragraph({ text: "Due Date", bold: true } as any)] }),
+                    new TableCell({ children: [new Paragraph({ text: "Status", bold: true } as any)] }),
+                    new TableCell({ children: [new Paragraph({ text: "RAG", bold: true } as any)] }),
+                  ],
+                }),
+                ...milestones.map(m => new TableRow({
+                  children: [
+                    new TableCell({ children: [new Paragraph({ text: m.weekLabel })] }),
+                    new TableCell({ children: [new Paragraph({ text: m.deliverableName })] }),
+                    new TableCell({ children: [new Paragraph({ text: formatDate(m.dueDate) })] }),
+                    new TableCell({ children: [new Paragraph({ text: getStatusText(m.status) })] }),
+                    new TableCell({ children: [new Paragraph({ text: getRagColor(m.rag) })] }),
+                  ],
+                })),
+              ],
+            }),
+          ] : [new Paragraph({ text: "No milestones defined." })]),
+
+          new Paragraph({
+            text: "8. Decision Gates",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          ...(decisionGates.length > 0 ? decisionGates.map(g => new Paragraph({
+            text: `• ${g.gateName}: ${getStatusText(g.decisionStatus)}${g.decisionDate ? ` (${formatDate(g.decisionDate)})` : ""}`,
+            spacing: { after: 100 },
+          })) : [new Paragraph({ text: "No decision gates defined." })]),
+
+          new Paragraph({
+            text: "9. Risk Assessment",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Paragraph({
+            text: narrative.riskAssessment,
+            spacing: { after: 200 },
+          }),
+          ...(risks.length > 0 ? [
+            new Paragraph({
+              text: "9.1 Top Risks",
+              heading: HeadingLevel.HEADING_2,
+              spacing: { before: 200, after: 100 },
+            }),
+            new Table({
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              rows: [
+                new TableRow({
+                  children: [
+                    new TableCell({ children: [new Paragraph({ text: "Code", bold: true } as any)] }),
+                    new TableCell({ children: [new Paragraph({ text: "Risk", bold: true } as any)] }),
+                    new TableCell({ children: [new Paragraph({ text: "Score", bold: true } as any)] }),
+                    new TableCell({ children: [new Paragraph({ text: "Owner", bold: true } as any)] }),
+                    new TableCell({ children: [new Paragraph({ text: "Mitigation", bold: true } as any)] }),
+                  ],
+                }),
+                ...risks.slice(0, 10).map(r => new TableRow({
+                  children: [
+                    new TableCell({ children: [new Paragraph({ text: r.code })] }),
+                    new TableCell({ children: [new Paragraph({ text: r.risk })] }),
+                    new TableCell({ children: [new Paragraph({ text: `${r.likelihood * r.impact}` })] }),
+                    new TableCell({ children: [new Paragraph({ text: r.owner || "TBD" })] }),
+                    new TableCell({ children: [new Paragraph({ text: r.mitigation || "TBD" })] }),
+                  ],
+                })),
+              ],
+            }),
+          ] : [new Paragraph({ text: "No risks identified." })]),
+
+          new Paragraph({
+            text: "10. Pending Decisions",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          ...(decisions.filter(d => d.status === "PENDING").length > 0 ? decisions.filter(d => d.status === "PENDING").map(d => new Paragraph({
+            text: `• ${d.decisionNeeded}${d.decisionOwner ? ` (Owner: ${d.decisionOwner})` : ""}${d.dueDate ? ` - Due: ${formatDate(d.dueDate)}` : ""}`,
+            spacing: { after: 100 },
+          })) : [new Paragraph({ text: "No pending decisions." })]),
+
+          new Paragraph({
+            text: "11. Assumptions",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          ...(assumptions.length > 0 ? assumptions.map(a => new Paragraph({
+            text: `• ${a.assumption} - ${a.confidence} confidence (${a.status})`,
+            spacing: { after: 100 },
+          })) : [new Paragraph({ text: "No assumptions recorded." })]),
+
+          new Paragraph({
+            text: "12. Expected Benefits",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Paragraph({
+            text: narrative.benefitsOverview,
+            spacing: { after: 200 },
+          }),
+          ...(benefits.length > 0 ? benefits.map(b => new Paragraph({
+            text: `• ${b.benefitDescription} (${b.benefitCategory}) - Target: ${b.target || "TBD"}`,
+            spacing: { after: 100 },
+          })) : [new Paragraph({ text: "No benefits defined." })]),
+
+          new Paragraph({
+            text: "13. External Dependencies",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          ...(externalDependencies.length > 0 ? externalDependencies.map(d => new Paragraph({
+            text: `• ${d.description} (${d.dependencyType}): ${d.status}`,
+            spacing: { after: 100 },
+          })) : [new Paragraph({ text: "No external dependencies recorded." })]),
+
+          new Paragraph({
+            text: "14. Recommendation & Next Steps",
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 400, after: 200 },
+          }),
+          new Paragraph({
+            text: narrative.recommendation,
+            spacing: { after: 300 },
+          }),
+
+          new Paragraph({
+            children: [
+              new TextRun({ text: "--- End of Report ---", italics: true, size: 18 }),
+            ],
+            alignment: AlignmentType.CENTER,
+            spacing: { before: 600 },
+          }),
+        ],
+      },
+    ],
+  });
+
+  return Packer.toBuffer(doc);
+}
+
+export type { PortfolioData, GovernanceReportData, InitiativeReportData };
